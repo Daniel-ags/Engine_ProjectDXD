@@ -18,8 +18,9 @@ from app.engine.game_state import game
 from app.engine.sprites import SPRITES
 from app.utilities import utils
 from app.utilities.enums import HAlignment
+from app.utilities.typing import NID
 
-from typing import List, TYPE_CHECKING
+from typing import Dict, List, Optional, Tuple, TYPE_CHECKING
 from app.engine.combat.utils import resolve_weapon
 
 if TYPE_CHECKING:
@@ -139,6 +140,13 @@ class UIView():
 
         # The cursor has moved since the unit window last looked
         self.remove_unit_info = True
+
+        # The terrain windows drawn so far, by terrain and the HP of the tile unit on it,
+        # and the goal window last drawn, with the lines it shows. Each is drawn again
+        # every frame, so is only made anew when what it shows changes
+        self.tile_info_surfs: Dict[Tuple[NID, Optional[int]], engine.Surface] = {}
+        self.obj_info_lines: Optional[Tuple[str, ...]] = None
+        self.obj_info_surf: Optional[engine.Surface] = None
 
     def remove_unit_display(self):
         self.remove_unit_info = True
@@ -367,10 +375,17 @@ class UIView():
 
     def create_tile_info(self, coord):
         terrain_nid = game.get_terrain_nid(game.tilemap, coord)
-        terrain = DB.terrain.get(terrain_nid)
         current_unit = game.board.get_unit(coord)
-        if current_unit and 'Tile' in current_unit.tags:
-            current_hp = current_unit.get_hp()
+        current_hp = current_unit.get_hp() if current_unit and 'Tile' in current_unit.tags else None
+        key = (terrain_nid, current_hp)
+        if key not in self.tile_info_surfs:
+            self.tile_info_surfs[key] = self.build_tile_info(terrain_nid, current_hp)
+        return self.tile_info_surfs[key]
+
+    def build_tile_info(self, terrain_nid: NID, current_hp: Optional[int]) -> engine.Surface:
+        """The terrain window for terrain_nid, with the HP of a tile unit on it if there is one"""
+        terrain = DB.terrain.get(terrain_nid)
+        if current_hp is not None:
             bg_surf = SPRITES.get('tile_info_destructible_opaque').copy()
             bg_surf = image_mods.make_translucent(bg_surf, .1)
             at_icon = SPRITES.get('icon_attackable_terrain')
@@ -406,7 +421,14 @@ class UIView():
         text_parser = TextEvaluator(logging.getLogger(), game)
         text_lines = text_parser._evaluate_all(obj).split(',')
         text_lines = [line.replace('{comma}', ',') for line in text_lines]
-        text_lines = fix_tags(text_lines)
+        text_lines = tuple(fix_tags(text_lines))
+        if text_lines != self.obj_info_lines:
+            self.obj_info_lines = text_lines
+            self.obj_info_surf = self.build_obj_info(text_lines)
+        return self.obj_info_surf
+
+    def build_obj_info(self, text_lines: Tuple[str, ...]) -> engine.Surface:
+        """The goal window, showing text_lines"""
         longest_surf_width = text_funcs.get_max_width('text', text_lines)
         bg_surf = base_surf.create_base_surf(longest_surf_width + 16, 16 * len(text_lines) + 8)
 

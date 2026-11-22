@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import List, Optional, Tuple, TYPE_CHECKING
+from typing import Any, Callable, List, Optional, Tuple, TYPE_CHECKING
 
 from app.constants import WINHEIGHT, WINWIDTH
 from app.data.database.database import DB
@@ -20,6 +20,22 @@ if TYPE_CHECKING:
     from app.engine.objects.item import ItemObject
     
 MAX_TEXT_WIDTH = WINWIDTH - 40
+
+class DeferredHelpDialog():
+    """
+    A help box made only once something first asks it for anything. A menu has a help
+    box for each of its options, but shows at most the one under the cursor, and only
+    once asked to: making every box as the menu opens was a hitch on every menu
+    """
+    def __init__(self, make: Callable[[], Any]):
+        self._make = make
+        self._help_box = None
+
+    def __getattr__(self, name: str):
+        # Only called for what the deferred box itself does not have
+        if self._help_box is None:
+            self._help_box = self._make()
+        return getattr(self._help_box, name)
 
 class HelpDialog():
     font: NID = 'convo'
