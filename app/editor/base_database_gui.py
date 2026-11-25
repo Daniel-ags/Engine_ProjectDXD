@@ -8,6 +8,7 @@ from PyQt5.QtWidgets import QLineEdit, QTextEdit, QWidget, QHBoxLayout, QGridLay
     QSizePolicy, QSplitter, QMessageBox, QApplication, QAbstractItemView
 from PyQt5.QtCore import QSize, Qt, pyqtSignal, QModelIndex
 from PyQt5.QtCore import QAbstractListModel, QAbstractProxyModel
+from app import dark_theme
 from app.data.database.components import Component
 from app.editor.custom_widgets import ObjBox
 
@@ -180,8 +181,7 @@ class DatabaseTab(QWidget):
         self.splitter.setChildrenCollapsible(False)
         self.splitter.addWidget(self.left_frame)
         self.splitter.addWidget(self.right_frame)
-        self.splitter.setStyleSheet(
-            "QSplitter::handle:horizontal {background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #eee, stop:1 #ccc); border: 1px solid #777; width: 13px; margin-top: 2px; margin-bottom: 2px; border-radius: 4px;}")
+        self.splitter.setStyleSheet(dark_theme.splitter_handle_style())
 
         self.layout = QHBoxLayout(self)
         self.setLayout(self.layout)

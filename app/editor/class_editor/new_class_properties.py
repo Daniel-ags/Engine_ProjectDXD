@@ -192,7 +192,7 @@ class NewClassProperties(QWidget):
         self.splitter.setChildrenCollapsible(False)
         self.splitter.addWidget(total_widget)
         self.splitter.addWidget(right_widget)
-        self.splitter.setStyleSheet("QSplitter::handle:horizontal {background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #eee, stop:1 #ccc); border: 1px solid #777; width: 13px; margin-top: 2px; margin-bottom: 2px; border-radius: 4px;}")
+        self.splitter.setStyleSheet(dark_theme.splitter_handle_style())
 
         final_section = QHBoxLayout()
         self.setLayout(final_section)
