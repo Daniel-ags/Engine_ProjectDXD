@@ -23,6 +23,9 @@ from app.extensions.qhelpmenu import QHelpMenu
 from app.utilities.data import Data
 from app.utilities.typing import NID
 
+# The component tags with no icon of their own, and the icon each shows instead
+TAG_ICONS = {'multi_desc': 'event', 'custom': 'edit'}
+
 def component_search_text(prefab: T) -> str:
     """The text the editor's search box matches for an item or skill:
     its nid, name and description, plus each component's nid, display name and value,
@@ -113,7 +116,9 @@ class NewComponentProperties(QWidget, Generic[T]):
                     new_menu = QHelpMenu(self)
                     self.menus[component.tag.value] = new_menu
                     toolbutton = QToolButton(self)
-                    toolbutton.setIcon(QIcon(f"{icon_folder}/component_%s.png" % component.tag.value))
+                    icon_name = TAG_ICONS.get(component.tag.value, f"component_{component.tag.value}")
+                    toolbutton.setIcon(QIcon(f"{icon_folder}/{icon_name}.png"))
+                    toolbutton.setToolTip(component.tag.value.replace('_', ' ').title())
                     toolbutton.setMenu(new_menu)
                     toolbutton.setPopupMode(QToolButton.InstantPopup)
                     toolbutton_action = QWidgetAction(self)
@@ -133,6 +138,7 @@ class NewComponentProperties(QWidget, Generic[T]):
             self.menus['templates'] = template_menu
             toolbutton = QToolButton(self)
             toolbutton.setIcon(QIcon(f"{icon_folder}/component_template.png"))
+            toolbutton.setToolTip("Templates")
             toolbutton.setMenu(template_menu)
             toolbutton.setPopupMode(QToolButton.InstantPopup)
             toolbutton_action = QWidgetAction(self)
