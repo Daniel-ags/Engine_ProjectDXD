@@ -15,6 +15,10 @@ from app.extensions.custom_gui import RightClickListView
 from app.editor.base_database_gui import DragDropCollectionModel
 from app.editor.tile_editor import tile_model
 from app.utilities import str_utils
+import app.editor.utilities as editor_utilities
+
+# Each level's map is shown shrunk into a square this many pixels across
+THUMBNAIL_SIZE = 64
 
 
 class LevelDatabase(QWidget):
@@ -30,7 +34,7 @@ class LevelDatabase(QWidget):
 
         self.view = RightClickListView((deletion_func, None, None), self)
         self.view.setMinimumSize(128, 320)
-        self.view.setIconSize(QSize(64, 64))
+        self.view.setIconSize(QSize(THUMBNAIL_SIZE, THUMBNAIL_SIZE))
         # self.view.setUniformItemSizes(True)
         self.view.currentChanged = self.on_level_changed
         self.view.doubleClicked.connect(self.on_double_click)
@@ -98,10 +102,8 @@ class LevelModel(DragDropCollectionModel):
         elif role == Qt.DecorationRole:
             level = self._data[index.row()]
             res = RESOURCES.tilemaps.get(level.tilemap)
-            if res:
-                pix = tilemap_editor.get_tilemap_pixmap(res)
-                img = QIcon(pix)
-                return img
+            pix = tilemap_editor.get_tilemap_pixmap(res) if res else None
+            return QIcon(editor_utilities.boxed_thumbnail(pix, THUMBNAIL_SIZE))
         return None
 
     def delete(self, idx):
