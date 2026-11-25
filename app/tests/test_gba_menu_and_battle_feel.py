@@ -311,5 +311,78 @@ class HpBarGlowTests(unittest.TestCase):
             self.assertEqual(gba * 2, seen, name)
 
 
+class HelpBoxTransitionTests(EngineTestCase):
+    '''A help box let go of, or asked for again, part way through growing or shrinking carries on from the size it is drawn'''
+
+    def setUp(self):
+        super().setUp()
+        from app.engine import engine
+        self.addCleanup(engine.constants.__setitem__, 'current_time', engine.constants.get('current_time', 0))
+
+    def make_box(self):
+        from app.engine import help_menu
+        box = help_menu.HelpDialog.__new__(help_menu.HelpDialog)
+        box.start_time = 0
+        box.transition_in = False
+        box.transition_out = 0
+        return box
+
+    def at(self, time):
+        from app.engine import engine
+        engine.constants['current_time'] = time
+
+    def test_grows_from_nothing_and_shrinks_from_full_size(self):
+        box = self.make_box()
+        self.at(1000)
+        box.set_transition_in()
+        self.assertEqual(0, box._grown_size(1000))
+        self.at(5000)
+        box.set_transition_out()
+        self.assertEqual(1, box._shrunk_size(5000))
+
+    def test_let_go_of_while_growing_shrinks_from_where_it_is(self):
+        box = self.make_box()
+        self.at(1000)
+        box.set_transition_in()
+        halfway = 1000 + box.grow_time // 2
+        size = box._grown_size(halfway)
+        self.at(halfway)
+        box.set_transition_out()
+        self.assertFalse(box.transition_in)
+        self.assertAlmostEqual(size, box._shrunk_size(halfway))
+
+    def test_asked_for_while_shrinking_grows_from_where_it_is(self):
+        box = self.make_box()
+        self.at(1000)
+        box.set_transition_out()
+        halfway = 1000 + box.shrink_time // 2
+        size = box._shrunk_size(halfway)
+        self.at(halfway)
+        box.set_transition_in()
+        self.assertFalse(box.transition_out)
+        self.assertAlmostEqual(size, box._grown_size(halfway))
+
+
+class MenuMouseTargetTests(EngineTestCase):
+    '''A row of a menu can be pointed at as far across as its highlight is drawn, not only over its text'''
+
+    def setUp(self):
+        super().setUp()
+        self.start_harness()
+
+    def test_every_row_as_wide_as_the_menu(self):
+        from app.engine import menus
+        menu = menus.Choice(None, ['Wait', 'A much longer option'], (40, 20))
+        idxs, rects = menu.get_rects()
+        self.assertEqual([menu.get_menu_width()] * 2, [rect[2] for rect in rects])
+
+    def test_leaving_the_scroll_bar(self):
+        from app.engine import menus
+        menu = menus.Choice(None, ['Option %d' % i for i in range(8)], (40, 20))
+        menu.set_limit(5)
+        idxs, rects = menu.get_rects()
+        self.assertEqual([menu.get_menu_width() - 8] * 5, [rect[2] for rect in rects])
+
+
 if __name__ == '__main__':
     unittest.main()

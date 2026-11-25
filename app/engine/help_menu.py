@@ -118,37 +118,54 @@ class HelpDialog():
                 lo = mid + 1
         return num_lines, best
 
-    def set_transition_in(self):
-        self.transition_in = True
-        self.transition_out = 0
-        self.start_time = engine.get_time()
-
     # As on the GBA (HelpBox_OnLoop, HelpBox_WaitClose), a help box grows to its full size
     # over 12 frames, quickly at first and slowing at the end, and shrinks away over 4
     grow_time = utils.frames2ms(12)
     shrink_time = utils.frames2ms(4)
 
+    def _grown_size(self, time: int) -> float:
+        """How big the growing box is drawn, from 0 to its full size of 1"""
+        progress = utils.clamp((time - self.start_time) / self.grow_time, 0, 1)
+        return 1 - (1 - progress) ** 3
+
+    def _shrunk_size(self, time: int) -> float:
+        """How big the shrinking box is drawn, from its full size of 1 down to 0"""
+        return max(0, 1 - (time - self.transition_out) / self.shrink_time)
+
+    def set_transition_in(self):
+        """The box grows to full size from however big it is drawn: nothing, unless it is still shrinking away"""
+        time = engine.get_time()
+        size = self._shrunk_size(time) if self.transition_out else 0
+        self.transition_in = True
+        self.transition_out = 0
+        # When it would have started growing to be this big now
+        self.start_time = time - self.grow_time * (1 - (1 - size) ** (1 / 3))
+
     def handle_transition_in(self, time, h_surf):
         if self.transition_in:
-            progress = utils.clamp((time - self.start_time) / self.grow_time, 0, 1)
-            if progress >= 1:
+            size = self._grown_size(time)
+            if size >= 1:
                 self.transition_in = False
             else:
-                progress = 1 - (1 - progress) ** 3
-                h_surf = engine.transform_scale(h_surf, (int(progress * h_surf.get_width()), int(progress * h_surf.get_height())))
+                h_surf = engine.transform_scale(h_surf, (int(size * h_surf.get_width()), int(size * h_surf.get_height())))
         return h_surf
 
     def set_transition_out(self):
-        self.transition_out = engine.get_time()
+        """The box shrinks away from however big it is drawn: its full size, unless it is still growing"""
+        time = engine.get_time()
+        size = self._grown_size(time) if self.transition_in else 1
+        self.transition_in = False
+        # When it would have started shrinking to be this big now
+        self.transition_out = time - self.shrink_time * (1 - size)
 
     def handle_transition_out(self, time, h_surf):
         """The help box as it shrinks away, or None once it is gone"""
         if self.transition_out:
-            progress = 1 - (time - self.transition_out) / self.shrink_time
-            if progress <= 0:
+            size = self._shrunk_size(time)
+            if size <= 0:
                 self.transition_out = 0
                 return None
-            h_surf = engine.transform_scale(h_surf, (int(progress * h_surf.get_width()), int(progress * h_surf.get_height())))
+            h_surf = engine.transform_scale(h_surf, (int(size * h_surf.get_width()), int(size * h_surf.get_height())))
         return h_surf
 
     def is_closing(self) -> bool:

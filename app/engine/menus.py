@@ -773,11 +773,15 @@ class Choice(Simple):
         end_index = self.scroll + self.limit
         choices = self.options[self.scroll:end_index]
         running_height = self.y_offset
+        # Each row can be pointed at all the way across, as far as its highlight is drawn
+        row_width = self.get_menu_width()
+        if len(self.options) > self.limit:
+            row_width -= 8  # Leaving the scroll bar
         idxs, rects = [], []
         for idx, choice in enumerate(choices):
             top = topleft[1] + 4 + running_height
             left = topleft[0]
-            rect = (left, top, choice.width(), choice.height())
+            rect = (left, top, row_width, choice.height())
             rects.append(rect)
             idxs.append(self.scroll + idx)
 
