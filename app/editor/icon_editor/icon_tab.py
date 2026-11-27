@@ -9,8 +9,8 @@ from app.data.resources.resources import RESOURCES
 from app.utilities.data import Data
 from app.utilities.typing import NID
 from PyQt5.QtCore import QSize, QSortFilterProxyModel, Qt
-from PyQt5.QtWidgets import (QCheckBox, QDialog, QGridLayout, QLineEdit,
-                             QListView, QListWidget, QPushButton, QVBoxLayout,
+from PyQt5.QtWidgets import (QAction, QCheckBox, QDialog, QGridLayout, QLineEdit,
+                             QListView, QListWidget, QMenu, QPushButton, QVBoxLayout,
                              QWidget)
 
 
@@ -22,6 +22,8 @@ class IconSheetList(QListWidget):
         self.setDragDropMode(QListWidget.InternalMove)
         self.setDefaultDropAction(Qt.MoveAction)
         self.setToolTip("Drag to reorder icon sheets")
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(self.menu_requested)
 
     def keyPressEvent(self, event):
         super().keyPressEvent(event)
@@ -30,12 +32,23 @@ class IconSheetList(QListWidget):
             if current:
                 self._delete_func(current.text())
 
+    def menu_requested(self, pos):
+        item = self.itemAt(pos)
+        if not item:
+            return
+        nid = item.text()
+        menu = QMenu(self)
+        menu.addAction(QAction("Delete Icon Sheet", self, triggered=lambda: self._delete_func(nid)))
+        menu.popup(self.viewport().mapToGlobal(pos))
+
     def dropEvent(self, event):
         super().dropEvent(event)
         self._reorder_func([self.item(i).text() for i in range(self.count())])
 
 class IconTab(QWidget):
     side_menu_enabled: bool = False
+    # What the icon grid's right-click menu calls deleting the icon under the cursor
+    delete_label: str = "Delete Icon Sheet"
     # Whether what it shows comes in part from levels, overworlds or tilemaps, so a
     # map edit in the main window changes it (EditHistoryDialog.show_changes). Such a
     # tab says which map edits do with reads_map_edit(change_set)
@@ -53,7 +66,7 @@ class IconTab(QWidget):
 
         self.layout = QGridLayout(self)
 
-        self.view = IconListView()
+        self.view = IconListView(self.delete_icon, self.delete_label)
         self.view.setMinimumSize(360, 360)
         self.view.setUniformItemSizes(True)
         self.view.setIconSize(QSize(64, 64))
@@ -99,9 +112,13 @@ class IconTab(QWidget):
     def delete_icon_sheet(self, nid):
         for i, icon in enumerate(self.full_model.sub_data):
             if icon.parent_nid == nid or icon.nid == nid:
-                self.full_model.delete(i)
-                self.update_list()
+                self.delete_icon(i)
                 return
+
+    def delete_icon(self, row: int):
+        """Deletes the icon at row of the full model; one icon of a sheet takes the whole sheet"""
+        self.full_model.delete(row)
+        self.update_list()
 
     def reorder_icon_sheets(self, shown_order: List[NID]):
         """Rearrange the icon sheets to match the order the list widget now shows.
@@ -161,16 +178,30 @@ class IconTab(QWidget):
         return None
 
 class IconListView(QListView):
+    def __init__(self, delete_func: Callable[[int], None], delete_label: str, parent=None):
+        super().__init__(parent)
+        self._delete_func = delete_func
+        self.delete_label = delete_label
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(self.menu_requested)
+
     def delete(self, index):
-        index = self.model().mapToSource(index)
-        self.model().sourceModel().delete(index.row())
+        self._delete_func(self.model().mapToSource(index).row())
 
     def keyPressEvent(self, event):
         super().keyPressEvent(event)
         if event.key() == Qt.Key_Delete:
             indices = self.selectionModel().selectedIndexes()
-            for index in indices:
-                self.delete(index)
+            if indices:
+                self.delete(indices[0])
+
+    def menu_requested(self, pos):
+        index = self.indexAt(pos)
+        if not index.isValid():
+            return
+        menu = QMenu(self)
+        menu.addAction(QAction(self.delete_label, self, triggered=lambda: self.delete(index)))
+        menu.popup(self.viewport().mapToGlobal(pos))
 
 class Icon16Database(IconTab):
     side_menu_enabled = True
@@ -210,6 +241,7 @@ class Icon80Database(Icon16Database):
 
 class MapIconDatabase(IconTab):
     side_menu_enabled = False
+    delete_label = "Delete Map Icon"
     @classmethod
     def create(cls, parent=None):
         data = RESOURCES.map_icons
