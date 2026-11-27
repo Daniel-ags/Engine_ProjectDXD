@@ -635,6 +635,9 @@ class Say(EventCommand):
 
     desc = \
         """
+Python events only; in a text event, use **speak**. Works exactly like **speak**, except that it takes any number of *Text* arguments,
+each shown on a line of its own: `$say "Eirika" "First line" "Second line"`.
+
 Causes the *Speaker* to speak some *Text*. If *Speaker* is a portrait nid that is currently displayed on screen,
 *Text* will appear in a speech bubble from that portrait. If *Speaker* is left blank,
 *Text* will appear in a box with no name label. For all other values of *Speaker*,
