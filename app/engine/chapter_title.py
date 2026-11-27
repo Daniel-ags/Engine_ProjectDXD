@@ -23,7 +23,17 @@ class ChapterTitleState(State):
         self.wait_time = engine.get_time()
 
         self.bg = background.TransitionBackground(SPRITES.get('chapter_title_bg'), fade=False)
-        self.ribbon = SPRITES.get('chapter_title_ribbon')
+        orig_ribbon = SPRITES.get('chapter_title_ribbon')
+        if orig_ribbon and orig_ribbon.get_width() != WINWIDTH:
+            self.ribbon = engine.transform_scale(orig_ribbon, (WINWIDTH, orig_ribbon.get_height()))
+        else:
+            self.ribbon = orig_ribbon
+
+        orig_banner = SPRITES.get('chapter_title_banner')
+        if orig_banner and orig_banner.get_width() != WINWIDTH:
+            self.banner_sprite = engine.transform_scale(orig_banner, (WINWIDTH, orig_banner.get_height()))
+        else:
+            self.banner_sprite = orig_banner
 
         self.sigil_fade = 0
         self.banner_grow_y = 6
@@ -149,7 +159,10 @@ class ChapterTitleState(State):
 
             def _banner(dest, rect, _elem, _ctx):
                 if self.banner_grow_x > 0 and self.banner_grow_y > 0:
-                    b_surf = image_mods.make_translucent(SPRITES.get('chapter_title_banner'), self.banner_fade)
+                    raw_banner = getattr(self, 'banner_sprite', None) or SPRITES.get('chapter_title_banner')
+                    if raw_banner and rect[2] > 0 and raw_banner.get_width() != rect[2]:
+                        raw_banner = engine.transform_scale(raw_banner, (rect[2], raw_banner.get_height()))
+                    b_surf = image_mods.make_translucent(raw_banner, self.banner_fade)
                     bw = min(b_surf.get_width(), self.banner_grow_x)
                     bh = min(b_surf.get_height(), self.banner_grow_y)
                     b_surf = engine.subsurface(b_surf, (0, 0, bw, bh))
@@ -189,7 +202,10 @@ class ChapterTitleState(State):
             engine.blit_center(surf, new_ribbon)
 
         # # Draw banner
-        banner = image_mods.make_translucent(SPRITES.get('chapter_title_banner'), self.banner_fade)
+        banner_sprite = getattr(self, 'banner_sprite', None) or SPRITES.get('chapter_title_banner')
+        if banner_sprite.get_width() != WINWIDTH:
+            banner_sprite = engine.transform_scale(banner_sprite, (WINWIDTH, banner_sprite.get_height()))
+        banner = image_mods.make_translucent(banner_sprite, self.banner_fade)
         banner = engine.subsurface(banner, (0, 0, self.banner_grow_x, self.banner_grow_y))
         engine.blit_center(surf, banner)
 

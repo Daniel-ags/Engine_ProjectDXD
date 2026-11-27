@@ -1,3 +1,4 @@
+from app.constants import WINWIDTH, WINHEIGHT
 from app.data.database.database import DB
 
 from app.engine.sound import get_sound_thread
@@ -11,7 +12,6 @@ class GameOverState(State):
     name = 'game_over'
 
     game_over_fade = engine.convert_alpha_surface(SPRITES.get('game_over_fade'))
-
     def start(self):
         """
         Displays the game over screen for a little transition,
@@ -27,6 +27,16 @@ class GameOverState(State):
             get_sound_thread().fade_in(DB.constants.value('music_game_over'))
 
         self.text_surf = SPRITES.get('game_over_text')
+
+        fade = SPRITES.get('game_over_fade')
+        if fade:
+            fade = engine.convert_alpha_surface(fade)
+            if fade.get_size() != (WINWIDTH, WINHEIGHT):
+                self.game_over_fade = engine.transform_scale(fade, (WINWIDTH, WINHEIGHT))
+            else:
+                self.game_over_fade = fade
+        else:
+            self.game_over_fade = None
 
         self.bg = background.TransitionBackground(SPRITES.get('game_over_bg'))
         game.memory['transition_speed'] = 0.1
@@ -74,7 +84,8 @@ class GameOverState(State):
                                    rect[1] + (rect[3] - ts.get_height()) // 2))
 
             def _fade_overlay(dest, rect, _elem, _ctx):
-                dest.blit(self.game_over_fade, (rect[0], rect[1]))
+                if getattr(self, 'game_over_fade', None):
+                    dest.blit(self.game_over_fade, (rect[0], rect[1]))
 
             rendered = DEFAULT_RENDERER.render_target(
                 'game_over', ctx,
@@ -90,5 +101,6 @@ class GameOverState(State):
         self.bg.draw(surf)
         text_surf = image_mods.make_translucent(self.text_surf, self.text_transparency)
         engine.blit_center(surf, text_surf)
-        surf.blit(self.game_over_fade, (0, 0))
+        if hasattr(self, 'game_over_fade') and self.game_over_fade:
+            surf.blit(self.game_over_fade, (0, 0))
         return surf

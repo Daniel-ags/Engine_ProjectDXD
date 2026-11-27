@@ -123,8 +123,10 @@ class SimpleParticleSystem():
             self.update()
 
     def draw(self, surf, offset_x=0, offset_y=0):
-        surf.fblits([particle.blit_args(offset_x, offset_y) for particle in self.particles],
-                    self.particle.blend_flags)
+        blits = [args for particle in self.particles
+                 if (args := particle.blit_args(offset_x, offset_y))[0] is not None]
+        if blits:
+            surf.fblits(blits, self.particle.blend_flags)
 
 class MapParticleSystem(SimpleParticleSystem):
     def __init__(self, nid, particle, abundance, bounds, size, blend=None, blend_type=engine.BLEND_RGB_ADD):
@@ -165,8 +167,10 @@ class MapParticleSystem(SimpleParticleSystem):
     def draw(self, surf, offset_x=0, offset_y=0):
         if self.blend:
             engine.blit(surf, self.blend, (0, 0), None, self.blend_type)
-        surf.fblits([particle.blit_args(offset_x, offset_y) for particle in self.particles],
-                    self.particle.blend_flags)
+        blits = [args for particle in self.particles
+                 if (args := particle.blit_args(offset_x, offset_y))[0] is not None]
+        if blits:
+            surf.fblits(blits, self.particle.blend_flags)
 
 class Particle():
     sprite = None
@@ -224,12 +228,22 @@ class Sand(Particle):
             self.remove_me_flag = True
 
 class Smoke(Particle):
-    sprite = SPRITES.get('particle_smoke')
-    if sprite:
-        bottom_sprite = engine.subsurface(sprite, (3, 0, 3, 4))
-        top_sprite = engine.subsurface(sprite, (0, 0, 3, 4))
-    else:
-        bottom_sprite = top_sprite = None
+    bottom_sprite = None
+    top_sprite = None
+
+    @classmethod
+    def _init_sprites(cls):
+        sprite = SPRITES.get('particle_smoke')
+        if sprite:
+            cls.bottom_sprite = engine.subsurface(sprite, (3, 0, 3, 4))
+            cls.top_sprite = engine.subsurface(sprite, (0, 0, 3, 4))
+
+    def reset(self, pos):
+        super().reset(pos)
+        if not self.top_sprite:
+            self._init_sprites()
+        return self
+
     speed = 6
 
     def update(self):
@@ -249,22 +263,28 @@ class Smoke(Particle):
             sprite = self.bottom_sprite
         return sprite, (self.x + offset_x, self.y + offset_y)
 
-_fire_sprite = SPRITES.get('particle_fire')
 class Fire(Particle):
-    if _fire_sprite:
-        sprites = [engine.subsurface(_fire_sprite, (0, i*2, 3, 2)) for i in range(6)]
-    else:
-        sprites = []
+    sprites = []
+
+    @classmethod
+    def _init_sprites(cls):
+        fire_sprite = SPRITES.get('particle_fire')
+        if fire_sprite:
+            cls.sprites = [engine.subsurface(fire_sprite, (0, i*2, 3, 2)) for i in range(6)]
 
     def reset(self, pos):
         super().reset(pos)
+        if not self.sprites:
+            self._init_sprites()
         self.speed = random.randint(1, 4)
-        self.sprite = self.sprites[-1]
+        self.sprite = self.sprites[-1] if self.sprites else None
         return self
 
     def update(self):
         self.x -= random.randint(0, self.speed)
         self.y -= random.randint(0, self.speed)
+        if not self.sprites:
+            return
         if self.y > 112:
             self.sprite = self.sprites[-1]
         elif self.y > 104:
@@ -284,16 +304,20 @@ class Fire(Particle):
         # Fire does obey camera offset
         return self.sprite, (self.x, self.y)
 
-_snow_sprite = SPRITES.get('particle_snow')
 class Snow(Particle):
-    if _snow_sprite:
-        sprites = [engine.subsurface(_snow_sprite, (0, i * 8, 8, 8)) for i in range(3)]
-    else:
-        sprites = []
+    sprites = []
+
+    @classmethod
+    def _init_sprites(cls):
+        snow_sprite = SPRITES.get('particle_snow')
+        if snow_sprite:
+            cls.sprites = [engine.subsurface(snow_sprite, (0, i * 8, 8, 8)) for i in range(3)]
 
     def reset(self, pos):
         super().reset(pos)
-        self.sprite = random.choice(self.sprites)
+        if not self.sprites:
+            self._init_sprites()
+        self.sprite = random.choice(self.sprites) if self.sprites else None
         speeds = [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0, 3.25, 3.5]
         self.y_speed = random.choice(speeds)
         x_speeds = speeds[:speeds.index(self.y_speed) + 1]
@@ -473,16 +497,21 @@ class EventTileParticle(Particle):
         return translucent(self.sprite, self.transparency), (self.x - offset_x, self.y - offset_y)
 
 class FirePillar(Particle):
-    if _fire_sprite:
-        sprites = [engine.subsurface(_fire_sprite, (0, i*2, 3, 2)) for i in range(6)]
-    else:
-        sprites = []
+    sprites = []
+
+    @classmethod
+    def _init_sprites(cls):
+        fire_sprite = SPRITES.get('particle_fire')
+        if fire_sprite:
+            cls.sprites = [engine.subsurface(fire_sprite, (0, i*2, 3, 2)) for i in range(6)]
 
     def reset(self, pos):
         super().reset(pos)
         self.orig_pos = pos
+        if not self.sprites:
+            self._init_sprites()
         self.speed = random.randint(1, 4)
-        self.sprite = self.sprites[-1]
+        self.sprite = self.sprites[-1] if self.sprites else None
         self.counter = 0
         return self
 
@@ -490,6 +519,8 @@ class FirePillar(Particle):
         self.x += (random.random() * self.speed * 2) - self.speed
         self.y -= random.random() * self.speed
         self.counter += 1
+        if not self.sprites:
+            return
         if self.counter < 4:
             self.sprite = self.sprites[-1]
         elif self.counter < 8:
@@ -504,6 +535,7 @@ class FirePillar(Particle):
             self.sprite = self.sprites[-6]
         else:
             self.remove_me_flag = True
+
 
 # As on the GBA (WfxSnow_Init and the rest), there are 64 particles of rain, snow or sand to
 # every 256 by 256 pixels, about 37 on the screen, and each is drawn every other frame: so
@@ -542,15 +574,21 @@ def create_system(nid, width, height, position):
     elif nid == 'fire':
         creation_bounds = 0, WINWIDTH + 64, WINHEIGHT, WINHEIGHT + 16
         blend = SPRITES.get('particle_bg_fire')
+        if blend and blend.get_size() != (WINWIDTH, WINHEIGHT):
+            blend = engine.transform_scale(blend, (WINWIDTH, WINHEIGHT))
         ps = MapParticleSystem(nid, Fire, .06, creation_bounds, (width, height), blend=blend)
     elif nid == 'night':
         creation_bounds = 0, WINWIDTH + 64, WINHEIGHT, WINHEIGHT + 16
         blend = SPRITES.get('particle_bg_night')
+        if blend and blend.get_size() != (WINWIDTH, WINHEIGHT):
+            blend = engine.transform_scale(blend, (WINWIDTH, WINHEIGHT))
         blend_type = engine.BLEND_RGB_MULT
         ps = MapParticleSystem(nid, Night, 0, creation_bounds, (width, height), blend=blend, blend_type=blend_type)
     elif nid == 'sunset':
         creation_bounds = 0, WINWIDTH + 64, WINHEIGHT, WINHEIGHT + 16
         blend = SPRITES.get('particle_bg_sunset')
+        if blend and blend.get_size() != (WINWIDTH, WINHEIGHT):
+            blend = engine.transform_scale(blend, (WINWIDTH, WINHEIGHT))
         blend_type = engine.BLEND_RGB_MULT
         ps = MapParticleSystem(nid, Sunset, 0, creation_bounds, (width, height), blend=blend, blend_type=blend_type)
     elif nid == 'event_tile':

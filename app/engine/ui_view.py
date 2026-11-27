@@ -930,16 +930,22 @@ class UIView():
         # Only if either units is paired up
         guard_flag = DB.constants.value('pairup') and (attacker.traveler or defender.traveler)
 
+        map_left, map_top, map_right = 0, 0, WINWIDTH
+        if getattr(game, 'tilemap', None) is not None and getattr(game, 'camera', None) is not None:
+            from app.engine.ui.viewport import get_runtime_viewport
+            ml, mt, mw, _ = get_runtime_viewport(game).map_rect
+            map_left, map_top, map_right = ml, mt, ml + mw
+
         if self.attack_info_left:
             if has_defender_strike_partner():
-                topleft = (5 - offset, 4)
+                topleft = (map_left + 5 - offset, map_top + 4)
             else:
-                topleft = (-19 - offset, 4)
+                topleft = (map_left - 19 - offset, map_top + 4)
         else:
             if has_attacker_strike_partner():
-                topleft = (WINWIDTH - 122 + offset, 4)
+                topleft = (map_right - 122 + offset, map_top + 4)
             else:
-                topleft = (WINWIDTH - 97 + offset, 4)
+                topleft = (map_right - 97 + offset, map_top + 4)
 
         surf.blit(self.attack_info_disp, topleft)
 
