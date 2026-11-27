@@ -613,20 +613,22 @@ class Event():
             skill = skill[0]
         return unit, skill
 
-    def _resolve_speak_style(self, speaker_or_style, *styles) -> SpeakStyle:
+    def _resolve_speak_style(self, speaker_or_style, style_nid: Optional[NID], manual_style: SpeakStyle) -> SpeakStyle:
+        """
+        The style a speak line is drawn with: the default style, then the
+        line's StyleNid, then a style named in its speaker slot, then the
+        keywords of the line itself, each overriding the settings before it
+        """
         curr_style = self.game.speak_styles['__default'].copy()
-        styles = list(styles)
         if isinstance(speaker_or_style, SpeakStyle):
             o_style = speaker_or_style
         else:
             if not isinstance(speaker_or_style, str):
                 speaker_or_style = self._resolve_nid(speaker_or_style)
             o_style = self.game.speak_styles.get(speaker_or_style)
-        if o_style:
-            styles.append(o_style)
-        else:
+        if not o_style:
             curr_style.speaker = speaker_or_style
-        for style in styles:
+        for style in (style_nid, o_style, manual_style):
             if isinstance(style, str):
                 style = self.game.speak_styles.get(style)
             if style:
