@@ -202,6 +202,10 @@ class MapMakerUndoTests(unittest.TestCase):
 
     def press(self, widget, key, modifiers):
         """A key pressed with widget focused in the active window, through Qt's shortcuts"""
+        # Wide enough for the whole toolbar: a widget pushed into its overflow
+        # menu is hidden and cannot take focus, and the default width depends
+        # on the fonts the platform has
+        self.editor.resize(self.editor.toolbar.sizeHint().width(), self.editor.height())
         self.editor.show()
         self.editor.activateWindow()
         widget.setFocus()
