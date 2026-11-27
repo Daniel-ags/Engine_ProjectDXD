@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from enum import Enum
 import re
-from typing import Callable, List, Dict, Tuple
+from typing import Callable, List, Dict, Optional, Tuple
 
 from app.constants import WINHEIGHT, WINWIDTH
 from app.data.database.database import DB
@@ -109,13 +109,15 @@ class Dialog:
                  transparency=0.05,
                  name_tag_bg="name_tag",
                  boop_sound=None,
-                 flags=None):
+                 flags=None,
+                 name: Optional[str] = None):
         self.cursor = SPRITES.get("waiting_cursor")
         flags = flags or set()
 
         self.plain_text = text
         self.portrait = portrait
         self.speaker = speaker
+        self.name = name  # Shown in place of the speaker's own name
         self.style_nid = style_nid
         self.font_type = font_type
         self.font_color = font_color or "black"
@@ -781,7 +783,9 @@ class Dialog:
             if self.portrait and self.tail:
                 self.draw_tail(surf, self.portrait)
             # Draw nametag
-            if not self.portrait and self.speaker and self.speaker != "Narrator":
+            if not self.portrait and self.name:
+                self.draw_nametag(surf, self.name)
+            elif not self.portrait and self.speaker and self.speaker != "Narrator":
                 self.draw_nametag(surf, speaker_name(self.speaker))
             # Draw text
             end_pos = self.draw_text(surf)
@@ -1034,6 +1038,7 @@ class Ending:
         self.title = title
         self.plain_text = text
         self.speaker = None  # Unused attribute to match Dialog
+        self.name = None  # Unused attribute to match Dialog
         self.unit = unit
         self.wait_for_input = wait_for_input
         self.font = FONT["text"]
@@ -1147,6 +1152,7 @@ class PairedEnding(Ending):
         self.right_title = right_title
         self.plain_text = text
         self.speaker = None  # Unused attribute to match Dialog
+        self.name = None  # Unused attribute to match Dialog
         self.left_unit = left_unit  # Used in stats
         self.right_unit = right_unit
         self.wait_for_input = wait_for_input

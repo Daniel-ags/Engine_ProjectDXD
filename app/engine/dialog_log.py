@@ -45,13 +45,13 @@ class DialogLogState(State):
 class DialogLog():
     def __init__(self):
         self.ui = DialogLogUI()
-        self.entries: List[Tuple[str, str]] = []
+        # (speaker, text, the name shown in place of the speaker's own, if any)
+        self.entries: List[Tuple[str, str, Optional[str]]] = []
 
-    def append(self, dialog_tuple: Tuple[str, str]):
-        speaker, text = dialog_tuple
+    def append(self, speaker: str, text: str, name: Optional[str]):
         text = DialogLog.clean_speak_text(text)
-        self.ui.add_entry(speaker_name(speaker), self.get_chibi(speaker), text)
-        self.entries.append((speaker, text))
+        self.ui.add_entry(name or speaker_name(speaker), self.get_chibi(speaker), text)
+        self.entries.append((speaker, text, name))
 
     def pop(self):
         self.ui.pop_entry()
@@ -80,12 +80,17 @@ class DialogLog():
 
         return chibi
 
-    def save(self) -> List[Tuple[str, str]]:
+    def save(self) -> List[Tuple[str, str, Optional[str]]]:
         return self.entries.copy()
 
-    def load(self, entries: List[Tuple[str, str]]):
+    def load(self, entries: List[Tuple[str, str, Optional[str]] | Tuple[str, str]]):
         for entry in entries:
-            self.append(entry)
+            if len(entry) == 2:  # Saved before a speaker could be given a name
+                speaker, text = entry
+                name = None
+            else:
+                speaker, text, name = entry
+            self.append(speaker, text, name)
 
 
     @staticmethod
@@ -113,7 +118,7 @@ class DialogLog():
         return re.sub(r' +', ' ', s)
 
     @classmethod
-    def restore(cls, entries: List[Tuple[str, str]]):
+    def restore(cls, entries: List[Tuple[str, str, Optional[str]] | Tuple[str, str]]):
         d = cls()
         d.load(entries)
         return d

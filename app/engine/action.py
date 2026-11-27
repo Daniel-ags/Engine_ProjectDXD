@@ -2998,12 +2998,19 @@ class RemoveLore(Action):
 
 
 class LogDialog(Action):
-    def __init__(self, speaker: str, plain_text: str):
+    def __init__(self, speaker: str, plain_text: str, name: Optional[str]):
         self.speaker = speaker
         self.plain_text = plain_text
+        self.name = name  # Shown in place of the speaker's own name
+
+    @classmethod
+    def restore(cls, ser_dict: Dict[str, Tuple[str, Any]]) -> LogDialog:
+        # Saves from before a speaker could be given a name have none
+        ser_dict.setdefault('name', ('generic', None))
+        return super().restore(ser_dict)
 
     def do(self):
-        game.dialog_log.append((self.speaker, self.plain_text))
+        game.dialog_log.append(self.speaker, self.plain_text, self.name)
 
     def reverse(self):
         game.dialog_log.pop()

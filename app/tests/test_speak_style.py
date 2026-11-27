@@ -54,5 +54,29 @@ class CsvExporterTests(unittest.TestCase):
         self.assertTrue(self._speak('Eirika', 'text', style_nid='cinematic', draw_cursor=True)['draw_cursor'])
         self.assertFalse(self._speak('Eirika', 'text', draw_cursor=False)['draw_cursor'])
 
+    def test_speak_name(self):
+        '''
+        speak's Name, or its style's, is the name the dialog shows for the speaker
+        '''
+        self.assertIsNone(self._speak('JohnAngry', 'text')['name'])
+        self.assertEqual(self._speak('JohnAngry', 'text', name='John')['name'], 'John')
+
+        from app.events import event_functions
+        fake_event = MagicMock()
+        fake_event.game.speak_styles = SpeakStyleLibrary()
+        event_functions.speak_style(fake_event, 'john_angry', speaker='JohnAngry', name='John')
+        style = fake_event.game.speak_styles['john_angry']
+        self.assertEqual((style.speaker, style.name), ('JohnAngry', 'John'))
+        # Restyling keeps the name
+        event_functions.speak_style(fake_event, 'john_angry', speed=2.0)
+        self.assertEqual(fake_event.game.speak_styles['john_angry'].name, 'John')
+
+    def test_speak_command_parses_name(self):
+        from app.events.event_commands import parse_text_to_command
+        command, _ = parse_text_to_command('speak;JohnAngry;Now I am mad;Name=John')
+        self.assertEqual(command.parameters['Name'], 'John')
+        command, _ = parse_text_to_command('speak_style;john_angry;Speaker=JohnAngry;Name=John')
+        self.assertEqual(command.parameters['Name'], 'John')
+
 if __name__ == '__main__':
     unittest.main()

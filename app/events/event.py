@@ -220,9 +220,8 @@ class Event():
                 if self.text_boxes:
                     if self.text_boxes[-1].is_done():
                         if dialog_log:
-                            speaker = self.text_boxes[-1].speaker
-                            plain_text = self.text_boxes[-1].plain_text
-                            action.do(action.LogDialog(speaker, plain_text))
+                            box = self.text_boxes[-1]
+                            action.do(action.LogDialog(box.speaker, box.plain_text, box.name))
                         self.state = 'processing'
                         if self.text_boxes[-1].is_complete():
                             self.text_boxes.pop()
