@@ -49,6 +49,11 @@ class Djikstra:
         return closed
 
 class AStar:
+    """
+    Finds the cheapest path from start_pos to goal_pos. Like Djikstra, it
+    keeps what it finds about each node to itself, so a search needs no reset
+    of the grid first, however big the map
+    """
     def __init__(self, start_pos: Pos, goal_pos: Optional[Pos], grid: BoundedGrid[Node]):
         self.grid = grid
         self.start_pos = start_pos
@@ -60,18 +65,20 @@ class AStar:
 
         self.reset()
 
-    def _reset_grid(self):
-        for node in self.grid.cells():
-            node.reset()
-
     def reset(self):
-        self.open: List[Node] = []
-        heapq.heapify(self.open)
+        self.open: List[Tuple[float, Node]] = []
         # The nodes waiting in the open queue, so that asking whether one is
         # there does not mean reading through the whole queue
         self.in_open: Set[Node] = set()
         self.closed: Set[Node] = set()
-        self._reset_grid()
+        # For each node the search has reached; a node it has not counts 0 for each.
+        # g is true distance between the node and the starting position (takes into account movement costs)
+        self.g: Dict[Node, float] = {}
+        # f is g plus the approximate distance to the goal
+        self.f: Dict[Node, float] = {}
+        # f but does not include minor adjustment for preferring a straight line path
+        self.true_f: Dict[Node, float] = {}
+        self.parent: Dict[Node, Node] = {}
 
     def set_goal_pos(self, goal_pos: Pos):
         self.goal_pos = goal_pos
@@ -119,17 +126,17 @@ class AStar:
         # h is approximate distance between this node and the goal
         # g is true distance between this node and the starting position
         # f is simply them added together
-        adj.g = node.g + adj.cost
-        adj.h = self._get_heuristic(adj)
-        adj.parent = node
-        adj.f = adj.h + adj.g
-        adj.true_f = self._get_simple_heuristic(adj) + adj.g
+        g = self.g.get(node, 0) + adj.cost
+        self.g[adj] = g
+        self.parent[adj] = node
+        self.f[adj] = self._get_heuristic(adj) + g
+        self.true_f[adj] = self._get_simple_heuristic(adj) + g
 
     def _return_path(self, node: Node) -> List[Pos]:
         path = []
         while node:
             path.append((node.x, node.y))
-            node = node.parent
+            node = self.parent.get(node)
         return path
 
     def process(self, can_move_through: Callable[[Pos], bool],
@@ -144,7 +151,7 @@ class AStar:
             max_movement_limit (int, optional): Defaults to 999. Treat as impassable all nodes with cost > this limit.
         """
         # Add starting node to open queue
-        heapq.heappush(self.open, (self.start_node.f, self.start_node))
+        heapq.heappush(self.open, (self.f.get(self.start_node, 0), self.start_node))
         self.in_open.add(self.start_node)
         while self.open:
             f, node = heapq.heappop(self.open)
@@ -154,7 +161,7 @@ class AStar:
             # If this node is past the limit, just return None
             # Uses f, not g, because g will cut off if first greedy path fails
             # f only cuts off if all nodes are bad
-            if limit is not None and node.true_f > limit:
+            if limit is not None and self.true_f.get(node, 0) > limit:
                 return []
             # if ending node, display found path
             if node is self.end_node or (adj_good_enough and node in self.adj_end):
@@ -167,12 +174,12 @@ class AStar:
                         if adj in self.in_open:
                             # if adj node in open list, check if current path
                             # is better than the one previously found for this adj node
-                            if adj.g > node.g + adj.cost:
+                            if self.g.get(adj, 0) > self.g.get(node, 0) + adj.cost:
                                 self._update_node(adj, node)
-                                heapq.heappush(self.open, (adj.f, adj))
+                                heapq.heappush(self.open, (self.f[adj], adj))
                         else:
                             self._update_node(adj, node)
-                            heapq.heappush(self.open, (adj.f, adj))
+                            heapq.heappush(self.open, (self.f[adj], adj))
                             self.in_open.add(adj)
                     else:  # Is blocked
                         pass
@@ -189,15 +196,16 @@ class ThetaStar(AStar):
         # f is simply them added together
         # If line of sight is valid, we can just use the parent
         # of the current node rather than the current node
-        if node.parent and self._line_of_sight(node.parent, adj):
-            adj.g = node.parent.g + adj.cost
-            adj.parent = node.parent
+        parent = self.parent.get(node)
+        if parent and self._line_of_sight(parent, adj):
+            g = self.g.get(parent, 0) + adj.cost
+            self.parent[adj] = parent
         else:
-            adj.g = node.g + adj.cost
-            adj.parent = node
-        adj.h = self._get_heuristic(adj)
-        adj.f = adj.h + adj.g
-        adj.true_f = self._get_simple_heuristic(adj) + adj.g
+            g = self.g.get(node, 0) + adj.cost
+            self.parent[adj] = node
+        self.g[adj] = g
+        self.f[adj] = self._get_heuristic(adj) + g
+        self.true_f[adj] = self._get_simple_heuristic(adj) + g
 
     def _line_of_sight(self, node1: Node, node2: Node) -> bool:
         def cannot_move_through(pos: Tuple[int, int]) -> bool:
