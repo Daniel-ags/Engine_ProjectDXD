@@ -2848,8 +2848,9 @@ class AIState(MapState):
         """
         priority = {unit: DB.ai.get(unit.get_ai()).priority for unit in units}
         top = max(priority.values())
-        return min((unit for unit in units if priority[unit] == top),
-                   key=game.target_system.distance_to_closest_enemy)
+        candidates = [unit for unit in units if priority[unit] == top]
+        distances = game.target_system.distances_to_closest_enemy(candidates)
+        return min(zip(candidates, distances), key=lambda pair: pair[1])[0]
 
     def take_input(self, event):
         # Skip combats while START is held down
