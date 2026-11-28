@@ -28,7 +28,7 @@ from app.engine.abilities import ABILITIES, PRIMARY_ABILITIES, OTHER_ABILITIES, 
 from app.engine.input_manager import get_input_manager
 from app.engine.fluid_scroll import FluidScroll
 from app.engine.utils import garbage
-from app.utilities import threads
+from app.utilities import threads, utils
 
 import logging
 
@@ -2827,6 +2827,7 @@ class AIState(MapState):
             not unit.finished and
             not unit.has_run_ai and
             unit.team == game.phase.get_current()]
+        valid_units = self.awake_units(valid_units)
         if not valid_units:
             return None
         # Check if any members of group
@@ -2838,6 +2839,20 @@ class AIState(MapState):
                 self.cur_group = None
         # So default to this
         return self.first_to_act(valid_units)
+
+    @staticmethod
+    def awake_units(units: List[UnitObject]) -> List[UnitObject]:
+        """
+        The units within the level var _ai_wake_radius tiles of a player unit
+        on the map, or all of them if it is not set. The others sleep through
+        their phase, so a big map's far units cost nothing
+        """
+        wake_radius = game.level_vars.get('_ai_wake_radius')
+        if not wake_radius:
+            return units
+        player_positions = [u.position for u in game.units if u.position and u.team == 'player']
+        return [unit for unit in units
+                if any(utils.calculate_distance(unit.position, pos) <= wake_radius for pos in player_positions)]
 
     @staticmethod
     def first_to_act(units: List[UnitObject]) -> UnitObject:

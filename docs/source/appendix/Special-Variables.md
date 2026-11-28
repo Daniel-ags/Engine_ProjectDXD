@@ -68,6 +68,8 @@ These variables are cleared after winning or losing the current level
 
 `_level_end_triggered` **bool** Internal to the engine; Do not modify yourself.
 
+`_ai_wake_radius` **int** If set, an AI unit only acts in its phase when a player unit on the map is within this many tiles of it; the others sleep through the phase. For a big map whose far units should cost nothing. Unset (or 0) means every AI unit acts.
+
 `_fog_of_war` **bool** Determines whether there is a base fog of war
 
 `_fog_of_war_type` **int** Defaults to 0
