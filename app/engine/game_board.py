@@ -23,23 +23,29 @@ class GameBoard(object):
 
         self.reset_tile_grids(tilemap)
 
+        # The grids below hold only the tiles that have something in them, so a
+        # big map costs nothing for its empty tiles.
         # Keeps track of what team occupies which tile
-        self.team_grid: Grid[List[NID]] = self.initialize_list_grid()
+        self.team_grid: Dict[Pos, List[NID]] = {}
         # Keeps track of which unit occupies which tile
-        self.unit_grid: Grid[List[UnitObject]] = self.initialize_list_grid()
+        self.unit_grid: Dict[Pos, List[UnitObject]] = {}
 
-        # Fog of War -- one for each team
-        self.fog_of_war_grids = {}
+        # Fog of War -- one for each team: the nids of the units seeing each tile
+        self.fog_of_war_grids: Dict[NID, Dict[Pos, Set[NID]]] = {}
         for team in DB.teams:
-            self.fog_of_war_grids[team.nid] = self.init_set_grid()
+            self.fog_of_war_grids[team.nid] = {}
         self.fow_vantage_point = {}  # Unit: Position where the unit is that's looking
-        self.fog_regions = self.init_set_grid()
+        # Unit nid: the team whose grid its vision was added to, and the tiles
+        self._fow_seen: Dict[NID, Tuple[NID, Set[Pos]]] = {}
+        self.fog_regions: Dict[Pos, Set[NID]] = {}
         self.fog_region_set: Set[NID] = set()  # Set of Fog region nids so we can tell how many fog regions exist at all times
-        self.vision_regions = self.init_set_grid()
+        self.vision_regions: Dict[Pos, Set[NID]] = {}
+        # Region nid: the tiles it was added to in fog_regions or vision_regions
+        self._region_tiles: Dict[NID, Set[Pos]] = {}
         self.previously_visited_tiles: Set[Pos] = set()  # Used for Hybrid Fog to mark where we have seen in the past
 
         # For Auras
-        self.aura_grid = self.init_set_grid()
+        self.aura_grid: Dict[Pos, Set[Tuple[UID, str]]] = {}
         # Key: Aura Skill Uid, Value: Set of positions
         self.known_auras = {}
 
@@ -111,40 +117,34 @@ class GameBoard(object):
     def get_movement_grid(self, movement_group: NID) -> BoundedGrid[Node]:
         return self.mcost_grids[movement_group].apply_bounds(self.bounds)
 
-    def initialize_list_grid(self) -> Grid[List]:
-        grid = Grid[List[NID]]((self.width, self.height))
-        for x in range(self.width):
-            for y in range(self.height):
-                grid.append([])
-        return grid
-
     def set_unit(self, pos: Pos, unit: UnitObject):
-        if unit not in self.unit_grid.get(pos):
-            self.unit_grid.get(pos).append(unit)
-            self.team_grid.get(pos).append(unit.team)
+        units = self.unit_grid.setdefault(pos, [])
+        if unit not in units:
+            units.append(unit)
+            self.team_grid.setdefault(pos, []).append(unit.team)
 
     def remove_unit(self, pos: Pos, unit: UnitObject):
-        if unit in self.unit_grid.get(pos):
-            self.unit_grid.get(pos).remove(unit)
-            self.team_grid.get(pos).remove(unit.team)
+        units = self.unit_grid.get(pos)
+        if units and unit in units:
+            units.remove(unit)
+            self.team_grid[pos].remove(unit.team)
+            if not units:
+                del self.unit_grid[pos]
+                del self.team_grid[pos]
 
     def get_unit(self, pos: Pos) -> Optional[UnitObject]:
-        if not pos:
-            return None
-        if self.unit_grid.get(pos):
-            return self.unit_grid.get(pos)[0]
+        units = self.unit_grid.get(pos)
+        if units:
+            return units[0]
         return None
 
     def get_units(self, pos: Pos) -> List[UnitObject]:
-        if not pos:
-            return []
-        return self.unit_grid.get(pos)
+        return self.unit_grid.get(pos, [])
 
     def get_team(self, pos: Pos) -> NID:
-        if not pos:
-            return None
-        if self.team_grid.get(pos):
-            return self.team_grid.get(pos)[0]
+        teams = self.team_grid.get(pos)
+        if teams:
+            return teams[0]
         return None
 
     def is_tile(self, pos: Pos) -> bool:
@@ -172,19 +172,31 @@ class GameBoard(object):
     # === Fog of War ===
     def update_fow(self, pos: Optional[Pos], unit: UnitObject, sight_range: int):
         """Modifies the state of the fog of war game board to reflect the unit moving to the pos"""
-        grid: Grid[List[UnitObject]] = self.fog_of_war_grids[unit.team]
-        # Remove the old vision
+        # Remove the old vision, from the grid of the team it was added for
         self.fow_vantage_point[unit.nid] = None
-        for cell in grid.cells():
-            cell.discard(unit.nid)
+        if unit.nid in self._fow_seen:
+            old_team, old_positions = self._fow_seen.pop(unit.nid)
+            self._discard_from(self.fog_of_war_grids[old_team], old_positions, unit.nid)
         # Add new vision
         if pos:
+            grid = self.fog_of_war_grids[unit.team]
             self.fow_vantage_point[unit.nid] = pos
             positions = game.target_system.find_manhattan_spheres(range(sight_range + 1), *pos)
             positions = {pos for pos in positions if 0 <= pos[0] < self.width and 0 <= pos[1] < self.height}
             for position in positions:
-                grid.get(position).add(unit.nid)
+                grid.setdefault(position, set()).add(unit.nid)
+            self._fow_seen[unit.nid] = (unit.team, positions)
             self._update_previously_visited(positions, unit.team)
+
+    @staticmethod
+    def _discard_from(grid: Dict[Pos, Set], positions: Set[Pos], item) -> None:
+        '''Takes item out of grid's sets at positions, dropping the sets left empty'''
+        for position in positions:
+            cell = grid.get(position)
+            if cell is not None:
+                cell.discard(item)
+                if not cell:
+                    del grid[position]
 
     def change_sight_range(self, unit: UnitObject, new_sight_range: int):
         """Modifies the state of the fog of war game board 
@@ -225,12 +237,12 @@ class GameBoard(object):
                 positions |= game.target_system.find_manhattan_spheres(range(fog_range + 1), pos[0], pos[1])
             positions = {pos for pos in positions if 0 <= pos[0] < self.width and 0 <= pos[1] < self.height}
             for position in positions:
-                self.fog_regions.get(position).add(region.nid)
+                self.fog_regions.setdefault(position, set()).add(region.nid)
+            self._region_tiles.setdefault(region.nid, set()).update(positions)
 
     def remove_fog_region(self, region):
         self.fog_region_set.discard(region.nid)
-        for cell in self.fog_regions.cells():
-            cell.discard(region.nid)
+        self._discard_from(self.fog_regions, self._region_tiles.pop(region.nid, set()), region.nid)
 
     def add_vision_region(self, region):
         if region.position:
@@ -240,13 +252,13 @@ class GameBoard(object):
                 positions |= game.target_system.find_manhattan_spheres(range(vision_range + 1), pos[0], pos[1])
             positions = {pos for pos in positions if 0 <= pos[0] < self.width and 0 <= pos[1] < self.height}
             for position in positions:
-                self.vision_regions.get(position).add(region.nid)
+                self.vision_regions.setdefault(position, set()).add(region.nid)
                 # Anyone can see a vision region
                 self.previously_visited_tiles.add(position)
+            self._region_tiles.setdefault(region.nid, set()).update(positions)
 
     def remove_vision_region(self, region):
-        for cell in self.vision_regions.cells():
-            cell.discard(region.nid)
+        self._discard_from(self.vision_regions, self._region_tiles.pop(region.nid, set()), region.nid)
 
     def in_vision(self, pos: Tuple[int, int], team: NID = 'player') -> bool:
         # Anybody can see things in vision regions no matter what
@@ -333,33 +345,30 @@ class GameBoard(object):
         return self.opacity_grid.get(pos)
 
     # === Auras ===
-    def init_set_grid(self) -> Grid[set]:
-        grid = Grid[set]((self.width, self.height))
-        for x in range(self.width):
-            for y in range(self.height):
-                grid.append(set())
-        return grid
-
     def reset_aura(self, child_skill: SkillObject):
         if child_skill.uid in self.known_auras:
             self.known_auras[child_skill.uid].clear()
 
     def add_aura(self, pos: Pos, child_skill: SkillObject, target: str):
         # Target is one of ('Ally', 'Enemy', 'Unit')
-        self.aura_grid.get(pos).add((child_skill.uid, target))
+        self.aura_grid.setdefault(pos, set()).add((child_skill.uid, target))
         if child_skill.uid not in self.known_auras:
             self.known_auras[child_skill.uid] = set()
         self.known_auras[child_skill.uid].add(pos)
 
     def remove_aura(self, pos: Pos, child_skill: SkillObject):
-        for aura_data in list(self.aura_grid.get(pos)):
-            if aura_data[0] == child_skill.uid:
-                self.aura_grid.get(pos).discard(aura_data)
+        auras = self.aura_grid.get(pos)
+        if auras:
+            for aura_data in list(auras):
+                if aura_data[0] == child_skill.uid:
+                    auras.discard(aura_data)
+            if not auras:
+                del self.aura_grid[pos]
         if child_skill.uid in self.known_auras:
             self.known_auras[child_skill.uid].discard(pos)
 
     def get_auras(self, pos: Pos) -> Set[Tuple[UID, str]]:
-        return self.aura_grid.get(pos)
+        return self.aura_grid.get(pos, set())
 
     def get_aura_positions(self, child_skill: SkillObject) -> Set[Pos]:
         return self.known_auras.get(child_skill.uid, set())
