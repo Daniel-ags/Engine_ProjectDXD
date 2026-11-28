@@ -58,6 +58,8 @@ manually, since it is set by the `base` event command.
 
 `_soundroom_choice` **Music (str)** Holds the last music being played in the most recent sound room visit. Can be None.
 
+`_grayscale` **bool** Set to True to make the game screen black-and-white.
+
 ## Level Variables
 
 These variables are cleared after winning or losing the current level
