@@ -1051,6 +1051,7 @@ def create_unit(self: Event, unit, nid=None, level: Optional[int] = None, positi
         unit_nid, unit.variant, level, unit.klass, faction, [item.nid for item in unit.items],
         [skill.nid for skill in unit.skills_of_source_type(SourceType.PERSONAL)], unit.team, unit.ai)
     new_unit = UnitObject.from_prefab(level_unit_prefab, self.game.current_mode)
+    new_unit.affinity = unit.affinity
 
     if 'copy_stats' in flags:
         new_unit.stats = unit.stats.copy()
