@@ -480,6 +480,9 @@ class UnitObject(Prefab):
     def all_skills(self) -> List[SkillObject]:
         return [s.get() for s in self._skills]
 
+    def skills_of_source_type(self, source_type: SourceType) -> List[SkillObject]:
+        return [s.get() for s in self._skills if s.source_type == source_type]
+
     @property
     def skills(self) -> List[SkillObject]:
         """Returns a list of the unit's current skills.
