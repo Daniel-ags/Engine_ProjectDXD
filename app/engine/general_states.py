@@ -6,6 +6,7 @@ from enum import Enum
 
 from app.constants import TILEWIDTH, TILEHEIGHT, WINWIDTH, WINHEIGHT, TILEX
 from app.data.database.database import DB
+from app.data.resources.resources import RESOURCES
 from app.engine.objects.unit import UnitObject
 from app.events.regions import RegionType
 from app.events import triggers, event_commands
@@ -22,6 +23,7 @@ from app.engine import engine, action, menus, image_mods, \
     banner, save, phase, skill_system, item_system, \
     item_funcs, ui_view, base_surf, gui, background, dialog, \
     text_funcs, equations, evaluate, supports
+from app.engine.animations import Animation
 from app.engine.combat import base_combat, interaction
 from app.engine.selection_helper import SelectionHelper
 from app.engine.abilities import ABILITIES, PRIMARY_ABILITIES, OTHER_ABILITIES, TradeAbility, SupplyAbility
@@ -75,6 +77,13 @@ class LoadingState(State):
         get_sound_thread().set_sfx_volume(cf.SETTINGS['sound_volume'])
         self.level_nid = game.level_nid
 
+        anim = RESOURCES.animations.get('LoadingScreen')
+        if anim:
+            self.anim = Animation(anim, (WINWIDTH//2, WINHEIGHT//2), loop=True)
+            self.anim.use_center()
+        else:
+            self.anim = None
+
     def start_loading(self):
         self.loading_threads = []
         # load music used in the level
@@ -89,6 +98,8 @@ class LoadingState(State):
             self.loading_threads.append(threads.start(get_sound_thread().load_songs, (level_songs,)))
 
     def update(self):
+        if self.anim:
+            self.anim.update()
         if self.loading_threads is None:
             if self.frames_waited == self.frames_before_loading:
                 self.start_loading()
@@ -106,6 +117,8 @@ class LoadingState(State):
 
     def draw(self, surf):
         surf.blit(SPRITES.get('bg_black'), (0, 0))
+        if self.anim:
+            self.anim.draw(surf)
         return surf
 
     def end(self):
