@@ -6,7 +6,8 @@ from app.utilities import utils
 from app.utilities.data import Prefab
 import app.map_maker.utilities as map_utils
 from app.map_maker.terrain import Terrain
-from app.map_maker.palette_collection import PaletteCollection
+from app.map_maker.palette_collection import PALETTES
+from app.map_maker.palette_fields import Blend, PaletteFields
 from app.map_maker.painter_database import PAINTERS
 from app.map_maker.painters.sea_painter import SeaPainter
 from app.map_maker.painters.pool_painter import PoolPainter
@@ -34,14 +35,18 @@ class MapPrefab(Prefab):
         # Positions whose tile_grid entry was set or removed since a view last drew them
         self.tile_grid_changed: Set[Pos] = set()
         self.autotile_set: Set[Pos] = set()  # Positions
-        # Key: Position in autotile_set, Value: its renderer's sprite coord,
-        # so new autotile frames are drawn without recomputing it
-        self.autotile_coords: Dict[Pos, Any] = {}
+        # Key: Position in autotile_set, Value: its renderer's sprite coord and
+        # the palette it is drawn with, so new autotile frames are drawn without
+        # recomputing either
+        self.autotile_coords: Dict[Pos, Tuple[Any, Any]] = {}
 
         self.cliff_markers: List[Pos] = [(7, 5)]  # Markers for how to point cliffs
 
-        self.current_indoor_palette: PaletteCollection = None
-        self.current_outdoor_palette: PaletteCollection = None
+        # The nids of the palette collections indoor and outdoor terrain are drawn with
+        self.current_indoor_palette: NID = None
+        self.current_outdoor_palette: NID = None
+        # Several palettes at once, blending into each other across the map
+        self.palette_fields = PaletteFields()
 
         # Per-map RNG seed. Kept in sync with the module-level RANDOM_SEED in
         # map_maker.utilities (which other painters still read); the mountain
@@ -51,6 +56,15 @@ class MapPrefab(Prefab):
     def reset_all(self):
         for position in self.terrain_grid:
             self.terrain_grid_to_update.add(position)
+
+    def palette_blend(self, pos: Pos, outdoor: bool) -> Blend:
+        """The palettes outdoor or indoor terrain at pos is drawn with"""
+        blend = self.palette_fields.blend_at(pos, outdoor)
+        if blend:
+            return blend
+        if outdoor:
+            return Blend.pure(self.current_outdoor_palette or PALETTES.outdoor_palettes()[0].nid)
+        return Blend.pure(self.current_indoor_palette or PALETTES.indoor_palettes()[0].nid)
 
     def set(self, pos: Pos, old_terrain: Terrain, new_terrain: Terrain):
         old_terrain_painter = PAINTERS.get(old_terrain)
@@ -103,12 +117,20 @@ class MapPrefab(Prefab):
     def set_new_terrain_grid(self, size: Tuple[int, int], terrain_grid: Dict[Pos, Terrain]):
         self.width, self.height = size
         self.terrain_grid = terrain_grid
+        # A position left with no terrain has no sprite
+        for pos in [pos for pos in self.tile_grid if pos not in self.terrain_grid]:
+            del self.tile_grid[pos]
+            self.tile_grid_changed.add(pos)
         self.autotile_set.clear()
         self.autotile_coords.clear()
         for pos, terrain in self.terrain_grid.items():
             terrain_painter = PAINTERS.get(terrain)
             if terrain_painter.has_autotiles():
                 self.autotile_set.add(pos)
+        # As after a resize, what any painter solved for is stale
+        for painter in PAINTERS.values():
+            painter.quit_all_threads()
+        self.terrain_grid_to_update.clear()
         self.reset_all()
 
     def _update_adjacent(self, pos: Pos):
@@ -158,6 +180,17 @@ class MapPrefab(Prefab):
         old_terrain_painter = PAINTERS.get(old_terrain)
         if old_terrain and old_terrain_painter.check_flood_fill:
             self._update_flood_fill(pos, old_terrain_painter.check_flood_fill == 'diagonal')
+        self._remove_terrain(pos)
+
+    def erase_many(self, positions: Iterable[Pos]):
+        """erase_terrain() for every position at once, flood filling each blob
+        once, as set_many() does"""
+        positions = list(positions)
+        self._update_blobs_around(positions)
+        for pos in positions:
+            self._remove_terrain(pos)
+
+    def _remove_terrain(self, pos: Pos):
         if pos in self.terrain_grid:
             del self.terrain_grid[pos]
         self.autotile_set.discard(pos)
@@ -239,6 +272,9 @@ class MapPrefab(Prefab):
         # reset_all() below recomputes every autotile coord
         self.autotile_coords.clear()
 
+        # As are palette fields' origins, though they may lie off the map
+        self.palette_fields.shift(x_offset, y_offset)
+
         # Cliff markers are map positions as well
         self.cliff_markers = [(int(utils.clamp(pos[0] + x_offset, 0, width - 1)),
                                int(utils.clamp(pos[1] + y_offset, 0, height - 1)))
@@ -268,7 +304,43 @@ class MapPrefab(Prefab):
         s_dict['seed'] = map_utils.get_random_seed()
         s_dict['indoor_palette'] = self.current_indoor_palette
         s_dict['outdoor_palette'] = self.current_outdoor_palette
+        s_dict['palette_fields'] = self.palette_fields.save()
         return s_dict
+
+    def restore_in_place(self, s_dict):
+        """Changes this map into the one s_dict is the saved form of, as undo
+        does. Only the sprites the change can reach are drawn again, unless the
+        map changes size, seed, cliff markers or palettes, which every sprite may follow"""
+        size = tuple(s_dict['size'])
+        terrain_grid = {tuple(int(_) for _ in str_coord.split(',')): Terrain[terrain]
+                        for str_coord, terrain in s_dict['terrain_grid'].items()}
+        cliff_markers = [tuple(_) for _ in s_dict['cliff_markers']]
+        self.nid = s_dict['nid']
+        self.autotile_fps = s_dict['autotile_fps']
+        palettes = (s_dict['indoor_palette'], s_dict['outdoor_palette'], PaletteFields.restore(s_dict['palette_fields']))
+        if palettes != (self.current_indoor_palette, self.current_outdoor_palette, self.palette_fields):
+            self.current_indoor_palette, self.current_outdoor_palette, self.palette_fields = palettes
+            self.reset_all()
+
+        if size != (self.width, self.height):
+            self.set_new_terrain_grid(size, terrain_grid)
+        else:
+            erased = [pos for pos in self.terrain_grid if pos not in terrain_grid]
+            changed = {pos: terrain for pos, terrain in terrain_grid.items()
+                       if self.terrain_grid.get(pos) != terrain}
+            if erased:
+                self.erase_many(erased)
+            if changed:
+                self.set_many(changed)
+
+        if cliff_markers != self.cliff_markers:
+            self.cliff_markers = cliff_markers
+            self.reset_all()
+        # The painters read the seed from the map or from map_utils, so both follow it
+        if (self.seed, map_utils.get_random_seed()) != (s_dict['seed'], s_dict['seed']):
+            self.seed = s_dict['seed']
+            map_utils.set_random_seed(self.seed)
+            self.reset_all()
 
     @classmethod
     def restore(cls, s_dict):
@@ -288,6 +360,8 @@ class MapPrefab(Prefab):
         map_utils.set_random_seed(self.seed)
         self.current_indoor_palette = s_dict.get('indoor_palette')
         self.current_outdoor_palette = s_dict.get('outdoor_palette')
+        if 'palette_fields' in s_dict:
+            self.palette_fields = PaletteFields.restore(s_dict['palette_fields'])
         return self
 
     # @classmethod

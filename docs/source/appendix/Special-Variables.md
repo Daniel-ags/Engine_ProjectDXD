@@ -58,6 +58,8 @@ manually, since it is set by the `base` event command.
 
 `_soundroom_choice` **Music (str)** Holds the last music being played in the most recent sound room visit. Can be None.
 
+`_grayscale` **bool** Set to True to make the game screen black-and-white.
+
 ## Level Variables
 
 These variables are cleared after winning or losing the current level
@@ -67,6 +69,8 @@ These variables are cleared after winning or losing the current level
 `_lose_game` **bool** Set to True to force the player to lose the current level. Best practice is to just call the `lose_game` event command, which does the same things.
 
 `_level_end_triggered` **bool** Internal to the engine; Do not modify yourself.
+
+`_ai_wake_radius` **int** An AI unit only acts in its phase when a player unit is within this many tiles. An AI unit further away does nothing. Use this for a big map where there are many enemies.
 
 `_fog_of_war` **bool** Determines whether there is a base fog of war
 

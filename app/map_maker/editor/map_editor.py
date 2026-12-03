@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Optional, Tuple
 
 import os
 import json
@@ -7,9 +7,10 @@ from PyQt5.QtWidgets import QFrame, QVBoxLayout, \
     QToolBar, QSpinBox, QAction, QMenu, QDockWidget, \
     QActionGroup, QWidget, QMainWindow, QLabel, QSizePolicy, \
     QDesktopWidget, QFileDialog, QHBoxLayout, QMessageBox, \
-    QTabWidget
-from PyQt5.QtCore import Qt, QDir
-from PyQt5.QtGui import QIcon, QImage, QPainter, QColor
+    QTabWidget, QApplication
+from PyQt5 import sip
+from PyQt5.QtCore import Qt, QDir, QEvent, QTimer
+from PyQt5.QtGui import QIcon, QImage, QPainter, QColor, QKeySequence
 
 from app import dark_theme
 
@@ -17,19 +18,23 @@ from app.constants import TILEWIDTH, TILEHEIGHT, AUTOTILE_FRAMES
 
 from app.extensions.custom_gui import PropertyBox, ComboBox
 from app.editor.settings import MainSettingsController
+from app.editor.undo_keys import handles_own_undo, held_in_text_field, set_undo_shortcuts
 
 from .resize_dialog import ResizeDialog
 from .terrain_painter_menu import TerrainPainterMenu
 from .map_editor_view import PaintTool, MapEditorView
 from .draw_tilemap import simple_draw_tilemap
 from .palette_model import PaletteModel
+from .palette_fields_widget import PaletteFieldsWidget
 from .nid_dialog import NidDialog
 from .autogenerate_indoor_map import AutogenerateIndoorMap
 from .autogenerate_outdoor_map import AutogenerateOutdoorMap
 
 from app.map_maker.map_prefab import MapPrefab
+from app.map_maker.map_history import MapHistory, MapStep
 import app.map_maker.utilities as map_utils
 from app.map_maker.palette_collection import PALETTES
+from app.map_maker.qt_renderers.qt_palette import palette_at
 from app.map_maker.qt_renderers.renderer_database import RENDERERS
 from app.map_maker.terrain import Terrain
 
@@ -47,8 +52,7 @@ class CliffMarkerWidget(QWidget):
         self.main_box = PropertyBox("Cliff Markers", ComboBox, self)
         self.main_box.setMaximumWidth(100)
         self.main_box.setMinimumWidth(100)
-        for cliff_marker in self.tilemap.cliff_markers:
-            self.main_box.edit.addItem("%d, %d" % cliff_marker)
+        self.show_markers()
         # self.main_box.edit.activated.connect(self.main_box_activation)
 
         self.toolbar = QToolBar(self)
@@ -60,10 +64,14 @@ class CliffMarkerWidget(QWidget):
 
     def set_current(self, current):
         self.tilemap = current
+        self.show_markers()
+        self.reset()
+
+    def show_markers(self):
         self.main_box.edit.clear()
         for cliff_marker in self.tilemap.cliff_markers:
             self.main_box.edit.addItem("%d, %d" % cliff_marker)
-        self.reset()
+        self.toggle_remove_button()
 
     def reset(self):
         self.window.add_cliff_marker_action.setChecked(False)
@@ -75,9 +83,28 @@ class CliffMarkerWidget(QWidget):
         self.main_box.edit.addItem("%d, %d" % self.tilemap.cliff_markers[-1])
         self.tilemap.reset_all()
         self.toggle_remove_button()
+        self.window.commit('Add Cliff Marker')
 
     def toggle_remove_button(self):
         self.window.remove_cliff_marker_action.setEnabled(len(self.tilemap.cliff_markers) > 1)
+
+class UndoFeedback(QLabel):
+    """Says what an undo or redo just took back or put back, for a few seconds"""
+    SHOWN_FOR = 5000  # ms
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.clear_timer = QTimer(self)
+        self.clear_timer.setSingleShot(True)
+        self.clear_timer.timeout.connect(self.clear)
+
+    def show_step(self, history: MapHistory, step: Optional[MapStep], redo: bool) -> None:
+        """step is what history.undo or redo returned, None when there was nothing to do"""
+        if step is None:
+            self.setText("Nothing to redo" if redo else "Nothing to undo")
+        else:
+            self.setText(("Redid %s" if redo else "Undid %s") % history.describe(step))
+        self.clear_timer.start(self.SHOWN_FOR)
 
 class MapEditor(QMainWindow):
     title = "LT Map Maker"
@@ -143,22 +170,14 @@ class MapEditor(QMainWindow):
         self.outdoor_palette_selector.edit.setModel(outdoor_palette_model)
         self.outdoor_palette_selector.edit.currentIndexChanged.connect(self.outdoor_palette_changed)
 
-        if self.current.current_outdoor_palette:
-            idx = [p.nid for p in PALETTES.outdoor_palettes()].index(self.current.current_outdoor_palette)
-            self.outdoor_palette_changed(idx)
-        else:
-            self.outdoor_palette_changed(0)  # Apply it for the current palette
-
         self.indoor_palette_selector = PropertyBox("Palette", ComboBox, self)
         indoor_palette_model = PaletteModel(PALETTES.indoor_palettes(), self)
         self.indoor_palette_selector.edit.setModel(indoor_palette_model)
         self.indoor_palette_selector.edit.currentIndexChanged.connect(self.indoor_palette_changed)
 
-        if self.current.current_indoor_palette:
-            idx = [p.nid for p in PALETTES.indoor_palettes()].index(self.current.current_indoor_palette)
-            self.indoor_palette_changed(idx)
-        else:
-            self.indoor_palette_changed(0)  # Apply it for the current palette
+        # The palettes the renderers draw with, (indoor, outdoor)
+        self.drawn_palettes = (None, None)
+        self.show_palettes()
 
         self.terrain_tab = QTabWidget(self)
 
@@ -184,12 +203,31 @@ class MapEditor(QMainWindow):
         self.terrain_dock.setFeatures(QDockWidget.NoDockWidgetFeatures)
         self.addDockWidget(Qt.RightDockWidgetArea, self.terrain_dock)
 
+        # Shown only while the map has its palette fields on
+        self.palette_fields_widget = PaletteFieldsWidget(self)
+        self.palette_fields_dock = QDockWidget("Palette Fields", self)
+        self.palette_fields_dock.setAllowedAreas(Qt.RightDockWidgetArea)
+        self.palette_fields_dock.setWidget(self.palette_fields_widget)
+        self.palette_fields_dock.setFeatures(QDockWidget.NoDockWidgetFeatures)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.palette_fields_dock)
+        # Which source's origin a click on the map places, as (outdoor, index)
+        self.picked_source: Optional[Tuple[bool, int]] = None
+        self.show_palette_fields()
+
         self.position_bar = QLabel("", self)
         self.position_bar.setFrameStyle(QFrame.Panel | QFrame.Sunken)
         self.position_bar.setMinimumWidth(100)
+        self.undo_feedback = UndoFeedback(self)
+        self.statusBar().addPermanentWidget(self.undo_feedback)
         self.statusBar().addPermanentWidget(self.position_bar)
 
         self.check_brush()
+
+        self.history = MapHistory(self.current)
+        self.update_undo_actions()
+        # The focused widget, watched for the undo keys
+        self.key_widget: Optional[QWidget] = None
+        QApplication.instance().focusChanged.connect(self.on_focus_changed)
 
         # Restore Geometry
         geometry = self.settings.component_controller.get_geometry(self._type())
@@ -239,6 +277,14 @@ class MapEditor(QMainWindow):
         self.remove_cliff_marker_action = QAction(QIcon(f"{icon_folder}/minus.png"), "Remove Cliff Marker", self, triggered=self.remove_cliff_marker)
         self.remove_cliff_marker_action.setEnabled(False)
 
+        self.palette_fields_action = QAction("Palette Fields", self, triggered=self.toggle_palette_fields)
+        self.palette_fields_action.setCheckable(True)
+        self.palette_fields_action.setToolTip("Draws the map with several palettes at once, blending into each other")
+
+        self.undo_action = QAction("Undo", self, triggered=self.undo)
+        self.redo_action = QAction("Redo", self, triggered=self.redo)
+        set_undo_shortcuts(self.undo_action, self.redo_action)
+
         self.new_action = QAction("New Map...", self,
                                   shortcut="Ctrl+N", triggered=self.new)
         self.open_action = QAction("Open Map...", self,
@@ -278,11 +324,15 @@ class MapEditor(QMainWindow):
         file_menu.addAction(self.quit_action)
 
         edit_menu = QMenu("Edit", self)
+        edit_menu.addAction(self.undo_action)
+        edit_menu.addAction(self.redo_action)
+        edit_menu.addSeparator()
         edit_menu.addAction(self.brush_action)
         edit_menu.addAction(self.paint_action)
         edit_menu.addAction(self.erase_action)
         edit_menu.addAction(self.add_cliff_marker_action)
         edit_menu.addAction(self.remove_cliff_marker_action)
+        edit_menu.addAction(self.palette_fields_action)
         edit_menu.addSeparator()
         edit_menu.addAction(self.clear_all_action)
         edit_menu.addAction(self.show_gridlines_action)
@@ -367,30 +417,110 @@ class MapEditor(QMainWindow):
         self.current_tool = PaintTool.CliffMarker
         self.view.update_view()
 
+    def pick_palette_origin(self, outdoor: bool, index: int):
+        """Has the next click on the map place the origin of a source"""
+        self.brush_action.setChecked(False)
+        self.paint_action.setChecked(False)
+        self.erase_action.setChecked(False)
+        self.cliff_marker_widget.reset()
+        self.picked_source = (outdoor, index)
+        self.current_tool = PaintTool.PaletteOrigin
+        self.view.update_view()
+
+    def place_palette_origin(self, pos):
+        outdoor, index = self.picked_source
+        self.palette_fields_widget.set_origin(outdoor, index, pos)
+        self.check_brush()
+
     def remove_cliff_marker(self):
         if len(self.current.cliff_markers) > 1:
             idx = self.cliff_marker_widget.main_box.edit.currentIndex()
             self.current.cliff_markers.pop(idx)
             self.cliff_marker_widget.main_box.edit.removeItem(idx)
             self.current.reset_all()
+            self.commit('Remove Cliff Marker')
         else:
             QMessageBox.warning(self, "Warning", "Cannot remove last cliff marker!")
         self.cliff_marker_widget.toggle_remove_button()
 
     def set_current(self, current: MapPrefab):
+        """Shows a map just made or opened, with a history of its own"""
         self.current = current
+        self.current.reset_all()
         self.view.set_current(current)
-        self.autotile_fps_box.edit.setValue(current.autotile_fps)
         self.cliff_marker_widget.set_current(current)
+        self.show_fields()
+        self.history.clear(current)
+        self.update_undo_actions()
+
+    def show_fields(self):
+        """Shows the map's fields in the boxes and palette selectors, as after an undo"""
+        for box, value in ((self.autotile_fps_box, self.current.autotile_fps),
+                           (self.random_seed_box, map_utils.get_random_seed())):
+            box.edit.blockSignals(True)
+            box.edit.setValue(value)
+            box.edit.blockSignals(False)
+        self.show_palettes()
+        self.show_palette_fields()
+        self.cliff_marker_widget.show_markers()
         self.view.update_view()
 
+    # === Undo ===
+    def commit(self, label: str = 'Edit', merge: bool = False):
+        """Records whatever the map changed since the last commit as one undo step"""
+        if self.history.commit(label, merge):
+            self.update_undo_actions()
+
+    def undo(self):
+        self.view.end_stroke()
+        self.undo_feedback.show_step(self.history, self.history.undo(), redo=False)
+        self.show_fields()
+        self.update_undo_actions()
+
+    def redo(self):
+        self.view.end_stroke()
+        self.undo_feedback.show_step(self.history, self.history.redo(), redo=True)
+        self.show_fields()
+        self.update_undo_actions()
+
+    def on_focus_changed(self, old, new):
+        """Watches the widget given focus for the undo keys in place of the one
+        watched before, if it is in this window. A text field, like the seed box's,
+        claims the keys ahead of the Undo action's shortcut, even with no typing of
+        its own to undo"""
+        if self.key_widget is not None and not sip.isdeleted(self.key_widget):
+            self.key_widget.removeEventFilter(self)
+        self.key_widget = new if new is not None and self.isAncestorOf(new) else None
+        if self.key_widget is not None:
+            self.key_widget.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        if obj is self.key_widget and event.type() == QEvent.KeyPress:
+            for keys, redo in ((QKeySequence.Undo, False), (QKeySequence.Redo, True)):
+                if event.matches(keys) and not handles_own_undo(obj, redo):
+                    if not held_in_text_field(obj, event):
+                        step = self.redo if redo else self.undo
+                        step()
+                    return True
+        return super().eventFilter(obj, event)
+
+    def update_undo_actions(self):
+        """Names what Undo and Redo would change"""
+        last, next_redo = self.history.last_change(), self.history.next_redo()
+        self.undo_action.setEnabled(last is not None)
+        self.undo_action.setText("Undo %s" % self.history.describe(last) if last else "Undo")
+        self.redo_action.setEnabled(next_redo is not None)
+        self.redo_action.setText("Redo %s" % self.history.describe(next_redo) if next_redo else "Redo")
+
     def resize_map(self):
-        ResizeDialog.get_new_size(self.current, self)
+        if ResizeDialog.get_new_size(self.current, self):
+            self.commit('Resize')
 
     def clear_map(self):
         self.current.clear()
         self.current.reset_all()
         self.view.update_view()
+        self.commit('Clear All')
 
     def gridline_toggle(self, val):
         self.view.draw_gridlines = val
@@ -398,30 +528,80 @@ class MapEditor(QMainWindow):
 
     def autotile_fps_changed(self, val):
         self.current.autotile_fps = val
+        # Each value typed or spun to joins one step
+        self.commit('Change Autotile Speed', merge=True)
 
     def random_seed_changed(self, val):
         map_utils.set_random_seed(val)
         self.current.seed = val  # keep prefab attr in sync with the global
         print("--- Seed Changed to %d ---" % val)
         self.current.reset_all()
+        self.commit('Change RNG Seed', merge=True)
+
+    def drawn_with_fields(self, outdoor: bool) -> bool:
+        """Whether outdoor or indoor terrain is drawn with palette fields, not its one palette"""
+        fields = self.current.palette_fields
+        return fields.enabled and bool(fields.outdoor if outdoor else fields.indoor)
 
     def indoor_palette_changed(self, idx: int):
-        palette = PALETTES.indoor_palettes()[idx]
-        self.current.current_indoor_palette = palette.nid
-        for terrain, renderer in RENDERERS.items():
-            if not terrain.outdoor:
-                renderer.set_palette(palette.get(terrain))
-        self.current.reset_all()
-        self.indoor_terrain_painter_menu.reset()
+        self.current.current_indoor_palette = PALETTES.indoor_palettes()[idx].nid
+        if not self.drawn_with_fields(False):
+            self.current.reset_all()
+        self.show_palettes()
+        self.commit('Change Indoor Palette')
 
     def outdoor_palette_changed(self, idx: int):
-        palette = PALETTES.outdoor_palettes()[idx]
-        self.current.current_outdoor_palette = palette.nid
+        self.current.current_outdoor_palette = PALETTES.outdoor_palettes()[idx].nid
+        if not self.drawn_with_fields(True):
+            self.current.reset_all()
+        self.show_palettes()
+        self.commit('Change Outdoor Palette')
+
+    def show_palettes(self):
+        """Selects the map's palettes and shows its terrain's icons in them. A map
+        with no palettes yet takes the ones on show. A kind of terrain drawn with
+        palette fields draws nothing with its one palette, which then only shows
+        the icons in it"""
+        if not self.current.current_indoor_palette:
+            self.current.current_indoor_palette = self.drawn_palettes[0] or PALETTES.indoor_palettes()[0].nid
+        if not self.current.current_outdoor_palette:
+            self.current.current_outdoor_palette = self.drawn_palettes[1] or PALETTES.outdoor_palettes()[0].nid
+        for selector, palettes, nid, outdoor in (
+                (self.indoor_palette_selector, PALETTES.indoor_palettes(), self.current.current_indoor_palette, False),
+                (self.outdoor_palette_selector, PALETTES.outdoor_palettes(), self.current.current_outdoor_palette, True)):
+            selector.edit.blockSignals(True)
+            selector.edit.setCurrentIndex(palettes.index(nid))
+            selector.edit.blockSignals(False)
+            selector.setToolTip("The map is drawn with palette fields: this palette only shows the terrain icons in it"
+                                if self.drawn_with_fields(outdoor) else "")
+
+        drawn = (self.current.current_indoor_palette, self.current.current_outdoor_palette)
+        if drawn == self.drawn_palettes:
+            return
+        self.drawn_palettes = drawn
+        indoor, outdoor = PALETTES.get(drawn[0]), PALETTES.get(drawn[1])
         for terrain, renderer in RENDERERS.items():
-            if terrain.outdoor:
-                renderer.set_palette(palette.get(terrain))
-        self.current.reset_all()
+            renderer.set_palette((outdoor if terrain.outdoor else indoor).get(terrain))
+        self.indoor_terrain_painter_menu.reset()
         self.outdoor_terrain_painter_menu.reset()
+
+    def show_palette_fields(self):
+        """Shows the map's palette fields, if it has them on"""
+        enabled = self.current.palette_fields.enabled
+        self.palette_fields_action.setChecked(enabled)
+        self.palette_fields_dock.setVisible(enabled)
+        self.palette_fields_widget.show_fields()
+        # The source picked may be gone
+        if self.current_tool == PaintTool.PaletteOrigin:
+            self.check_brush()
+
+    def toggle_palette_fields(self, checked: bool):
+        self.current.palette_fields.enabled = checked
+        self.current.reset_all()
+        self.show_palettes()
+        self.show_palette_fields()
+        self.view.update_view()
+        self.commit('Turn On Palette Fields' if checked else 'Turn Off Palette Fields')
 
     def autogenerate_indoor_map(self):
         AutogenerateIndoorMap.customize(self)
@@ -497,9 +677,10 @@ class MapEditor(QMainWindow):
                     str_coord = "%d,%d" % (pos[0], pos[1])
                     s_dict['autotiles'][str_coord] = idx
                     renderer = RENDERERS.get(terrain)
-                    coord = renderer.get_sprite_coord(self.current, pos)
+                    palette = palette_at(self.current, terrain, pos)
+                    coord = renderer.get_sprite_coord(self.current, pos, palette)
                     for pidx in range(AUTOTILE_FRAMES):
-                        sprite = renderer.draw_sprite(coord, pidx)
+                        sprite = renderer.draw_sprite(coord, pidx, palette)
                         qpainter.drawPixmap(idx * TILEWIDTH, pidx * TILEHEIGHT, sprite)
                 qpainter.end()
                 autotile_image.save(autotile_path)
@@ -519,6 +700,8 @@ class MapEditor(QMainWindow):
         self.view.update_view()
 
     def maybe_save(self):
+        if not self.history.is_modified():
+            return True
         ret = QMessageBox.warning(self, self.title, "The current map may have been modified.\n"
                                   "Do you want to save your changes?",
                                   QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
@@ -555,6 +738,7 @@ class MapEditor(QMainWindow):
         self.saved_data = self.current.save()
         with open(self.current_map_save_location, 'w') as save_file:
             json.dump(self.saved_data, save_file, indent=4)
+        self.history.mark_saved()
         self.set_title()
         return True
 
@@ -565,13 +749,13 @@ class MapEditor(QMainWindow):
         if not self.maybe_save():
             return False
         new_tilemap_prefab = MapPrefab('sample')
+        # Keeps the seed on show, which the painters read from the map and from map_utils
+        new_tilemap_prefab.seed = map_utils.get_random_seed()
         result = ResizeDialog.get_new_size(new_tilemap_prefab)
         if not result:
             return False
         self.current_map_save_location = None
-        self.current = new_tilemap_prefab
-        self.current.reset_all()
-        self.view.set_current(self.current)
+        self.set_current(new_tilemap_prefab)
         self.set_title()
         return result
 
@@ -595,22 +779,7 @@ class MapEditor(QMainWindow):
         if os.path.exists(self.current_map_save_location):
             with open(self.current_map_save_location) as load_file:
                 s_dict = json.load(load_file)
-                self.current = MapPrefab.restore(s_dict)
-
-        if self.current.current_indoor_palette:
-            idx = PALETTES.indoor_palettes().index(self.current.current_indoor_palette)
-            self.indoor_palette_selector.edit.setCurrentIndex(idx)
-            self.indoor_palette_changed(idx)
-        else:
-            self.indoor_palette_changed(0)  # Apply it for the current palette
-        if self.current.current_outdoor_palette:
-            idx = PALETTES.outdoor_palettes().index(self.current.current_outdoor_palette)
-            self.outdoor_palette_selector.edit.setCurrentIndex(idx)
-            self.outdoor_palette_changed(idx)
-        else:
-            self.outdoor_palette_changed(0)  # Apply it for the current palette
-
-        self.set_current(self.current)
+            self.set_current(MapPrefab.restore(s_dict))
 
     def closeEvent(self, event):
         if self.maybe_save():

@@ -356,13 +356,11 @@ class BoundaryInterface():
             if not self.fog_of_war_surf:
                 self.fog_fade_start = engine.get_time()
                 self.fog_of_war_surf = engine.create_surface(full_size, transparent=True)
+                fog_of_war_color = game.get_current_fog_info().color
                 for (y, x) in utils.itergrid(self.height, self.width):
                     is_in_vision = game.board.in_vision((x, y))
                     if not is_in_vision:
                         if game.board.terrain_known((x, y), is_in_vision):
-
-                            fog_of_war_color = game.get_current_fog_info().color
-                            
                             if fog_of_war_color == FogOfWarColor.WHITE:
                                 image = self.fog_of_war_tile3
                             else:

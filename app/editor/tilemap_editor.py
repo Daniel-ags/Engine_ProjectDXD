@@ -8,7 +8,7 @@ from PyQt5.QtWidgets import QSplitter, QFrame, QVBoxLayout, QDialogButtonBox, \
     QGraphicsView, QGraphicsScene, QAbstractItemView, QActionGroup, \
     QDesktopWidget, QFileDialog, QMessageBox, QHBoxLayout, QApplication
 from PyQt5.QtCore import Qt, QRect, QDateTime
-from PyQt5.QtGui import QImage, QPainter, QPixmap, QIcon, QColor, QPen, QBrush, QKeySequence
+from PyQt5.QtGui import QImage, QPainter, QPixmap, QIcon, QColor, QPen, QBrush
 from app import dark_theme
 
 from app.constants import TILEWIDTH, TILEHEIGHT
@@ -27,6 +27,7 @@ from app.extensions.custom_gui import ResourceListView, Dialog, PropertyBox
 from app.extensions.tiled_view import DraggableTileImageView
 
 from app.editor.settings import MainSettingsController
+from app.editor.undo_keys import set_undo_shortcuts
 from app.utilities import str_utils
 
 import logging
@@ -192,6 +193,9 @@ class MapEditorView(DraggableTileImageView):
     def show_map(self):
         self.clear_scene()
         self.scene.addPixmap(self.working_image)
+        # A scene left to size itself only ever grows, so a map resized smaller
+        # would sit in a corner of the space the larger map took
+        self.scene.setSceneRect(0, 0, self.working_image.width(), self.working_image.height())
 
     def draw_normal_cursor(self, painter):
         tileset, coords = self.window.get_tileset_coords()
@@ -408,8 +412,18 @@ class MapEditorView(DraggableTileImageView):
                 current_layer.terrain_grid[coord] = terrain_nid
 
     def flood_fill_tile(self, tile_pos):
-        tileset, coords = self.window.get_tileset_coords()
-        if not self.tilemap.check_bounds(tile_pos) or not coords or not tileset:
+        if not self.tilemap.check_bounds(tile_pos):
+            return
+        if self.right_selection:
+            # Only handles the topleft tile
+            _, tile_sprite = self.right_selection[min(self.right_selection.keys())]
+            if not tile_sprite:
+                return
+            tileset = RESOURCES.tilesets.get(tile_sprite.tileset_nid)
+            coords = [tile_sprite.tileset_position]
+        else:
+            tileset, coords = self.window.get_tileset_coords()
+        if not coords or not tileset:
             return
 
         current_layer = self.get_current_layer()
@@ -451,19 +465,7 @@ class MapEditorView(DraggableTileImageView):
             # Determine which coords should be flood-filled
             find_similar((tile_pos[0], tile_pos[1]), current_tile)
 
-            if self.right_selection:
-                # Only handles the topleft tile
-                coords = list(self.right_selection.keys())
-                topleft = min(coords)
-                true_coord, tile_sprite = self.right_selection[topleft]
-                coords = [true_coord]
-                tileset_nid = tile_sprite.tileset_nid
-                tileset = RESOURCES.tilesets.get(tileset_nid)
-            else:
-                tileset_nid = tileset.nid
-
-            if not coords:
-                return
+            tileset_nid = tileset.nid
             topleft = min(coords)
             w = max(coord[0] for coord in coords) - topleft[0] + 1
             h = max(coord[1] for coord in coords) - topleft[1] + 1
@@ -677,8 +679,9 @@ class MapEditor(QDialog):
         self.terrain_action.setCheckable(True)
 
         self.export_as_png_action = QAction(QIcon(f"{icon_folder}/export_as_png.png"), "E&xport Current Image as PNG", self, shortcut="X", triggered=self.export_as_png)
-        self.undo_action = QAction("Undo", self, shortcut=QKeySequence.Undo, triggered=self.undo)
-        self.redo_action = QAction("Redo", self, shortcut=QKeySequence.Redo, triggered=self.redo)
+        self.undo_action = QAction("Undo", self, triggered=self.undo)
+        self.redo_action = QAction("Redo", self, triggered=self.redo)
+        set_undo_shortcuts(self.undo_action, self.redo_action)
 
         self.show_autotiles_action = QAction(QIcon(f"{icon_folder}/wave.png"), "Show Autotiles", self, triggered=self.autotile_toggle)
         self.show_autotiles_action.setCheckable(True)

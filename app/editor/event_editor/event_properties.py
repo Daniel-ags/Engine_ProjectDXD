@@ -8,7 +8,8 @@ import math
 import os
 import re
 
-from PyQt5.QtCore import QRect, QSize, QSortFilterProxyModel, Qt, pyqtSignal
+from PyQt5.QtCore import (QItemSelection, QModelIndex, QRect, QSize,
+                          QSortFilterProxyModel, Qt, pyqtSignal)
 from PyQt5.QtGui import (QFont, QFontMetrics, QIcon, QPainter, QPalette,
                          QTextCursor)
 from PyQt5.QtWidgets import (QAbstractItemView, QAction, QApplication,
@@ -100,8 +101,7 @@ class EventCollection(QWidget):
         # self.view.clicked.connect(self.on_single_click)
         # Remove edit on double click
         self.view.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        # self.view.currentChanged = self.on_item_changed
-        self.view.selectionModel().selectionChanged.connect(self.on_item_changed)
+        self.view.selectionModel().selectionChanged.connect(self.on_selection_changed)
 
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
 
@@ -217,17 +217,19 @@ class EventCollection(QWidget):
 
         self._set_enabled(True)
 
-    def on_item_changed(self, curr, prev):
-        if self._data:
-            if curr.indexes():
-                index = curr.indexes()[0]
-                correct_index = self.name_filtered_model.mapToSource(self.level_filtered_model.mapToSource(index))
-                row = correct_index.row()
-            else:
-                return
-            # new_data = curr.internalPointer()  # Internal pointer is way too powerful
-            # if not new_data:
-            self.show(self._data[row])
+    def on_selection_changed(self, selected: QItemSelection, deselected: QItemSelection):
+        if selected.indexes():
+            self.on_item_changed(selected.indexes()[0], None)
+
+    def on_item_changed(self, curr: QModelIndex, prev: Optional[QModelIndex]):
+        """Shows the event at curr, a row of the list as filtered. The list may show
+        nothing, after its last event is deleted: the form then shows nothing to edit,
+        and nothing it shows is watched"""
+        if not curr.isValid():
+            self._set_enabled(False)
+            HISTORY.bind(None, self._data, self.window)
+            return
+        self.set_current_index(curr)
 
     def set_current_index(self, index):
         correct_index = self.name_filtered_model.mapToSource(self.level_filtered_model.mapToSource(index))
@@ -292,14 +294,14 @@ class EventCollection(QWidget):
         else:
             self.name_filtered_model.setFilterRegularExpression('(?i){}'.format(name))
 
-        self.view.selectionModel().selectionChanged.disconnect(self.on_item_changed)
+        self.view.selectionModel().selectionChanged.disconnect(self.on_selection_changed)
         self.level_filtered_model.setFilterKeyColumn(1)
         if not level:
             self.level_filtered_model.setFilterFixedString("")
         else:
             search = "^" + re.escape(level) + "$"
             self.level_filtered_model.setFilterRegularExpression(search)
-        self.view.selectionModel().selectionChanged.connect(self.on_item_changed)
+        self.view.selectionModel().selectionChanged.connect(self.on_selection_changed)
         # Determine if we should reselect something
         shown = self.display.current if self.display else None
         shown_index = None
@@ -307,9 +309,9 @@ class EventCollection(QWidget):
             shown_index = self.window.view_index_of(shown)
         if shown_index is not None and shown_index.isValid():
             # The shown event is still listed, but filtering moved its row
-            self.view.selectionModel().selectionChanged.disconnect(self.on_item_changed)
+            self.view.selectionModel().selectionChanged.disconnect(self.on_selection_changed)
             self.view.setCurrentIndex(shown_index)
-            self.view.selectionModel().selectionChanged.connect(self.on_item_changed)
+            self.view.selectionModel().selectionChanged.connect(self.on_selection_changed)
         elif level and self.display:
             # current_index = self.view.currentIndex()
             # real_index = self.level_filtered_model.mapToSource(current_index)

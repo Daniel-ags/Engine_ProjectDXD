@@ -142,8 +142,8 @@ class HighlightController():
         formation_image = SPRITES.get('highlight_blue')
         rect = (self.update_idx//4 * TILEWIDTH, 0, TILEWIDTH, TILEHEIGHT)
         formation_image = engine.subsurface(formation_image, rect)
-        for position in self.formation_highlights:
-            surf.blit(formation_image, (position[0] * TILEWIDTH - cull_rect[0], position[1] * TILEHEIGHT - cull_rect[1]))
+        surf.fblits([(formation_image, (position[0] * TILEWIDTH - cull_rect[0], position[1] * TILEHEIGHT - cull_rect[1]))
+                     for position in self.formation_highlights])
 
         # Handle Region Highlights
         escape_image = SPRITES.get('highlight_yellow') #Not needed since it can now be achieved through the region highlight, but kept for backward compatability
@@ -153,11 +153,11 @@ class HighlightController():
             if region.highlight is not None and region.region_type in (RegionType.NORMAL, RegionType.STATUS, RegionType.TERRAIN, RegionType.EVENT):
                 highlight_image = SPRITES.get('highlight_' + region.highlight)
                 highlight_image = engine.subsurface(highlight_image, rect)
-                for position in region.get_all_positions():
-                    surf.blit(highlight_image, (position[0] * TILEWIDTH - cull_rect[0], position[1] * TILEHEIGHT - cull_rect[1]))
+                surf.fblits([(highlight_image, (position[0] * TILEWIDTH - cull_rect[0], position[1] * TILEHEIGHT - cull_rect[1]))
+                             for position in region.get_all_positions()])
             elif (region.region_type == RegionType.EVENT and region.sub_nid in ('Escape', 'Arrive')):
-                for position in region.get_all_positions():
-                    surf.blit(escape_image, (position[0] * TILEWIDTH - cull_rect[0], position[1] * TILEHEIGHT - cull_rect[1]))
+                surf.fblits([(escape_image, (position[0] * TILEWIDTH - cull_rect[0], position[1] * TILEHEIGHT - cull_rect[1]))
+                             for position in region.get_all_positions()])
 
         # Regular highlights
         for name, highlight_set in self.highlights.items():
@@ -172,6 +172,7 @@ class HighlightController():
             # The bottom left corner of the square, that size
             rect = (self.update_idx//4 * TILEWIDTH, TILEHEIGHT - size, size, size)
             image = engine.subsurface(self.images[name], rect)
-            for position in highlight_set:
-                surf.blit(image, (position[0] * TILEWIDTH - cull_rect[0], position[1] * TILEHEIGHT - cull_rect[1] + TILEHEIGHT - size))
+            # One call for every tile, since a range can be hundreds of them
+            surf.fblits([(image, (position[0] * TILEWIDTH - cull_rect[0], position[1] * TILEHEIGHT - cull_rect[1] + TILEHEIGHT - size))
+                         for position in highlight_set])
         return surf

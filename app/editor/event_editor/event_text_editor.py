@@ -5,7 +5,7 @@ import os
 from typing import TYPE_CHECKING, List, Optional, Tuple, Type
 
 from PyQt5.QtCore import QRect, QSize, Qt, pyqtSignal, QMimeData
-from PyQt5.QtGui import QFontMetrics, QMouseEvent, QPainter, QPalette, QTextCursor, QKeyEvent, QColor
+from PyQt5.QtGui import QFontMetrics, QMouseEvent, QPainter, QPalette, QTextBlock, QTextCursor, QKeyEvent, QColor
 from PyQt5.QtWidgets import QCompleter, QLabel, QPlainTextEdit, QWidget, QAction
 
 from app import dark_theme
@@ -342,10 +342,14 @@ class EventTextEditor(QPlainTextEdit):
             self.disable_hinter = False
             return super().keyPressEvent(event)
         elif event.key() == Qt.Key_Tab:
-            cur = self.textCursor()
-            pos = cur.positionInBlock()
-            fill = 4 - pos % 4
-            cur.insertText(" " * fill)
+            first, last = self.selected_lines()
+            if first.blockNumber() != last.blockNumber():
+                self.shift_lines(dedent=False)
+            else:
+                cur = self.textCursor()
+                pos = cur.positionInBlock()
+                fill = 4 - pos % 4
+                cur.insertText(" " * fill)
         elif event.key() == Qt.Key.Key_Return:
             # enter - let's intelligently indent
             newline = str_utils.RAW_NEWLINE
@@ -369,42 +373,55 @@ class EventTextEditor(QPlainTextEdit):
         elif event.key() == Qt.Key.Key_Escape:
             self.disable_helpers()
         elif event.key() == Qt.Key_Backtab:
-            cur = self.textCursor()
-            # Copy the current selection
-            pos = cur.position()  # Where a selection ends
-            anchor = cur.anchor()  # Where a selection starts (can be the same as above)
-            cur.setPosition(pos)
-            # Move the position back one, selecting the character prior to the original position
-            cur.setPosition(pos - 1, QTextCursor.KeepAnchor)
-
-            if str(cur.selectedText()) == "\t":
-                # The prior character is a tab, so delete the selection
-                cur.removeSelectedText()
-                # Reposition the cursor
-                cur.setPosition(anchor - 1)
-                cur.setPosition(pos - 1, QTextCursor.KeepAnchor)
-            elif str(cur.selectedText()) == " ":
-                # Remove up to four spaces
-                counter = 0
-                while counter < 4 and all(c == " " for c in str(cur.selectedText())):
-                    counter += 1
-                    cur.setPosition(pos - 1 - counter, QTextCursor.KeepAnchor)
-                cur.setPosition(pos - counter, QTextCursor.KeepAnchor)
-                cur.removeSelectedText()
-                # Reposition the cursor
-                cur.setPosition(anchor)
-                cur.setPosition(pos, QTextCursor.KeepAnchor)
-            else:
-                # Try all of the above, looking before the anchor
-                cur.setPosition(anchor)
-                cur.setPosition(anchor - 1, QTextCursor.KeepAnchor)
-                if str(cur.selectedText()) == "\t":
-                    cur.removeSelectedText()
-                    cur.setPosition(anchor - 1)
-                    cur.setPosition(pos - 1, QTextCursor.KeepAnchor)
-                else:
-                    # It's not a tab, so reset the selection to what it was
-                    cur.setPosition(anchor)
-                    cur.setPosition(pos, QTextCursor.KeepAnchor)
+            self.shift_lines(dedent=True)
         else:
             return super().keyPressEvent(event)
+
+    def selected_lines(self) -> Tuple[QTextBlock, QTextBlock]:
+        """The first and last lines the selection touches (the cursor's line
+        when nothing is selected). A selection ending at the very start of a
+        line leaves that line out."""
+        cur = self.textCursor()
+        first = self.document().findBlock(cur.selectionStart())
+        last = self.document().findBlock(cur.selectionEnd())
+        if last.blockNumber() > first.blockNumber() and cur.selectionEnd() == last.position():
+            last = last.previous()
+        return first, last
+
+    def shift_lines(self, dedent: bool):
+        """Indents every non-empty line the selection touches by four spaces,
+        or dedents each by up to four (to the indent level below), as one undo
+        step. A selection over several lines then holds those lines whole."""
+        first, last = self.selected_lines()
+        edit = QTextCursor(self.document())
+        edit.beginEditBlock()
+        block = first
+        while True:
+            text = block.text()
+            if dedent:
+                if text.startswith('\t'):
+                    remove = 1
+                else:
+                    spaces = len(text) - len(text.lstrip(' '))
+                    remove = min(spaces, spaces % 4 or 4)
+                if remove:
+                    edit.setPosition(block.position())
+                    edit.setPosition(block.position() + remove, QTextCursor.KeepAnchor)
+                    edit.removeSelectedText()
+            elif text:
+                edit.setPosition(block.position())
+                edit.insertText('    ')
+            if block.blockNumber() == last.blockNumber():
+                break
+            block = block.next()
+        edit.endEditBlock()
+
+        if first.blockNumber() != last.blockNumber():
+            cur = self.textCursor()
+            start, end = first.position(), last.position() + len(last.text())
+            if cur.anchor() > cur.position():
+                start, end = end, start
+            cur.setPosition(start)
+            cur.setPosition(end, QTextCursor.KeepAnchor)
+            self.setTextCursor(cur)
+        self.hide_completion_box()

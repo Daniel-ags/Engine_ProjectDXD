@@ -2,13 +2,14 @@ import logging
 import time, random
 import traceback
 
-from PyQt5.QtWidgets import QMessageBox, QWidget, QHBoxLayout, QSpinBox, \
+from PyQt5.QtWidgets import QWidget, QHBoxLayout, QSpinBox, \
     QVBoxLayout, QGridLayout, QPushButton, QSizePolicy, QFrame, QSplitter, \
     QCheckBox, QProgressDialog
 from PyQt5.QtCore import Qt, QSize
 from PyQt5.QtGui import QPixmap, QPainter, QIcon, QPen
 
 from app.data.resources.portraits import INFO_PORTRAIT_WIDTH, INFO_PORTRAIT_HEIGHT
+from app.extensions.message_box import show_warning_message
 from app.extensions.spinbox_xy import SpinBoxXY
 from app.extensions.custom_gui import PropertyBox, PropertyCheckBox
 from app.editor import timer
@@ -266,7 +267,8 @@ class NewPortraitProperties(QWidget):
         except Exception as e:
             logging.error("colorkeying failed")
             logging.exception(e)
-            QMessageBox.warning(self, 'Colorkey Failed', 'Automatic Colorkeying failed with error: \n' + traceback.format_exc())
+            show_warning_message('Colorkey Failed', 'Automatic Colorkeying failed with error:',
+                                 detailed_text=traceback.format_exc(), parent=self)
         self.set_current(self.current)
 
     def talk_button_clicked(self, checked):

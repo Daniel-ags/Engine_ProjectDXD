@@ -106,7 +106,8 @@ class RangeSquareOpeningTests(EngineTestCase):
             with patch('app.engine.highlight.game') as game:
                 game.level.regions = []
                 highlight.draw(surf, (0, 0))
-            image, pos = surf.blit.call_args[0]
+            # The last batch drawn: the move range's, one tile
+            (image, pos), = surf.fblits.call_args[0][0]
             seen.append((image.get_width(), image.get_height(), pos))
         sizes = [5, 7, 9, 11, 13, 15, 16, 16]
         self.assertEqual([(size, size, (32, 48 + 16 - size)) for size in sizes], seen)

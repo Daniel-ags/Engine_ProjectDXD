@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import re
 from math import ceil, floor
 from typing import Any, Dict, List, Optional, Tuple, Type
 
 from app.constants import WINHEIGHT, WINWIDTH
 from app.data.database.database import DB
-from app.engine import engine
+from app.engine import engine, text_funcs
 from app.engine.base_surf import create_base_surf
 from app.engine.game_menus.animated_options import (BasicKlassOption,
                                                     BasicUnitOption)
@@ -18,7 +19,7 @@ from app.engine.game_menus.string_options import (BasicChibiOption,
                                                   BasicPortraitOption,
                                                   IMenuOption, TextOption)
 from app.engine.game_state import game
-from app.engine.graphics.text.text_renderer import (font_height, render_text,
+from app.engine.graphics.text.text_renderer import (fix_tags, render_text,
                                                     text_width)
 from app.engine.graphics.ui_framework.ui_framework_layout import convert_align
 from app.engine.gui import ScrollArrow, ScrollBar
@@ -111,6 +112,18 @@ class LayoutManager():
 
         return x, y
 
+MIN_TITLE_WRAP_WIDTH = 200
+TITLE_LINE_HEIGHT = 16
+
+def wrap_title(title: Optional[str], max_width: int) -> List[str]:
+    """Splits the title on {br}, {break} and newlines, wraps each part to
+    max_width pixels, and carries any colour tag open at a line's end onto the next line."""
+    if not title:
+        return []
+    lines: List[str] = []
+    for chunk in re.split(r'\{br\}|\{break\}|\n', title):
+        lines += text_funcs.line_wrap('text', chunk, max_width) or ['']
+    return fix_tags(lines)
 
 class GridChoiceMenu():
     def __init__(self, data: List, display_values: Optional[List] = None, title: Optional[str] = None, data_type: str = "text",
@@ -121,7 +134,6 @@ class GridChoiceMenu():
         self._grid_size: Tuple[int, int] = size or self._autosize_grid(data)
         self._data_type: str = data_type
         self._row_width: int = row_width
-        self._title: Optional[str] = title
         self._bg_name = bg
         self._orientation: Orientation = orientation
         self._alignment: Alignments | Tuple[int, int] = alignment
@@ -131,6 +143,9 @@ class GridChoiceMenu():
             data, display_values, self._data_type, self._row_width)
         self._data = data
         self._display_values = display_values
+        # The title wraps only where it is wider than both the grid of options and MIN_TITLE_WRAP_WIDTH
+        options_width = self.num_cols() * (self._row_width or self._max_option_width(self._option_data))
+        self._title_lines: List[str] = wrap_title(title, max(MIN_TITLE_WRAP_WIDTH, options_width))
         self._item_size = self._determine_item_size(
             self._option_data, self._row_width)
 
@@ -151,6 +166,9 @@ class GridChoiceMenu():
         self._cached_bg: engine.Surface = self._build_bg()
         self._next_scroll_time = 0
 
+    def _title_offset(self) -> int:
+        return TITLE_LINE_HEIGHT * len(self._title_lines)
+
     def set_scrollbar(self, should_draw_scrollbar):
         if self._orientation == Orientation.VERTICAL and self._total_grid_size()[1] > self.num_rows():
             self._should_draw_scrollbar = should_draw_scrollbar
@@ -167,7 +185,7 @@ class GridChoiceMenu():
     def _create_arrows(self):
         left, top = self._get_screen_position()
         width, height = self._get_pixel_size()
-        v_offset = 16 if self._title else 0
+        v_offset = self._title_offset()
         h_offset = -5
         v_offset -= 4
         arrow_height = (height - v_offset) / 2 + v_offset
@@ -354,9 +372,9 @@ class GridChoiceMenu():
 
     def _get_pixel_size(self) -> Tuple[int, int]:
         title_width, title_height = 0, 0
-        if self._title:
-            title_width, title_height = text_width(
-                'text', self._title), font_height('text')
+        if self._title_lines:
+            title_width = max(text_width('text', line) for line in self._title_lines)
+            title_height = self._title_offset()
         item_width, item_height = self._item_size
         total_height = self.num_rows() * item_height + title_height
         total_width = max(self.num_cols() * item_width, title_width)
@@ -382,8 +400,7 @@ class GridChoiceMenu():
         Return the pixel position of the topleft of this index
         """
         menu_left, menu_top = self._get_screen_position()
-        if self._title:
-            menu_top += 16
+        menu_top += self._title_offset()
         sel_x, sel_y = self._get_coord_of_option_idx(idx)
         scroll_x, scroll_y = self._scroll
         offset_coord = sel_x - scroll_x, sel_y - scroll_y
@@ -474,17 +491,17 @@ class GridChoiceMenu():
                 ox = 0
         return blank_surf
 
+    def _max_option_width(self, option_data: List[IMenuOption]) -> int:
+        return max([0] + [option.width() for option in option_data])
+
     def _determine_item_size(self, option_data: List[IMenuOption], row_width: int) -> Tuple[int, int]:
         if not option_data:
             # arbitrarily chosen as a typical field size
             return 80, 16
-        max_height = 16
-        max_width = 0
-        for option in option_data:
-            max_width = max(max_width, option.width())
-            max_height = max(max_height, option.height())
-        if self._title:
-            title_width = text_width('text', self._title)
+        max_height = max([16] + [option.height() for option in option_data])
+        max_width = self._max_option_width(option_data)
+        if self._title_lines:
+            title_width = max(text_width('text', line) for line in self._title_lines)
             per_col_width = title_width // self.num_cols()
             max_width = max(per_col_width, max_width)
         return (row_width or max_width), max_height
@@ -606,7 +623,7 @@ class GridChoiceMenu():
         bw, bh = self._get_pixel_size()
         # minor adjustments for visuals
         ox, oy = options_top_left
-        if py < -16 or py > bh - (16 if self._title else 0):
+        if py < -16 or py > bh - self._title_offset():
             return
         if px < 0 or px > bw:
             return
@@ -635,9 +652,10 @@ class GridChoiceMenu():
         # draw title and options
         title_pos = left + 5, top + 3
         options_y = 3
-        if self._title:
-            render_text(surf, ['text'], [self._title], [None], title_pos)
-            options_y += 16
+        for i, line in enumerate(self._title_lines):
+            render_text(surf, ['text'], [line], [None],
+                        (title_pos[0], title_pos[1] + TITLE_LINE_HEIGHT * i))
+        options_y += self._title_offset()
         options_pos = left, top + options_y
         self._draw_grid(surf, options_pos)
         self._draw_cursor(surf, (left, top + options_y))

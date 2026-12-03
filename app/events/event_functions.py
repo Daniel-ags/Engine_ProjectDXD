@@ -355,24 +355,26 @@ def expression(self: Event, portrait, expression_list: List[str], flags=None):
 def speak_style(self: Event, style: NID, speaker: NID=None, position: Alignments | Point=None,
                 width: int=None, speed: float=None, font_color: NID=None, font_type: NID=None,
                 background: NID=None, num_lines: int=None, draw_cursor: bool=None,
-                message_tail: NID=None, transparency: float=None, name_tag_bg: NID=None, boop_sound: NID=None, flags=None):
+                message_tail: NID=None, transparency: float=None, name_tag_bg: NID=None, boop_sound: NID=None,
+                name: str=None, flags=None):
     flags = flags or set()
     style_obj = SpeakStyle(style, speaker, position, width, speed, font_color, font_type, background,
-                           num_lines, draw_cursor, message_tail, transparency, name_tag_bg, boop_sound, flags)
+                           num_lines, draw_cursor, message_tail, transparency, name_tag_bg, boop_sound, flags,
+                           name=name)
     if style in self.game.speak_styles:
         style_obj = self.game.speak_styles[style].update(style_obj)
     self.game.speak_styles[style] = style_obj
 
 def say(self: Event, speaker_or_style: str, text: List[str], text_position: Point | Alignments=None, width=None, style_nid=None, text_speed=None,
           font_color=None, font_type=None, dialog_box=None, num_lines=None, draw_cursor=None,
-          message_tail=None, transparency=None, name_tag_bg=None, boop_sound=None, flags=None):
+          message_tail=None, transparency=None, name_tag_bg=None, boop_sound=None, name=None, flags=None):
     joined_text = '{sub_break}'.join(text)
     speak(self, speaker_or_style, joined_text, text_position, width, style_nid, text_speed, font_color, font_type, dialog_box, num_lines, draw_cursor,
-          message_tail, transparency, name_tag_bg, boop_sound, flags)
+          message_tail, transparency, name_tag_bg, boop_sound, name, flags)
 
 def speak(self: Event, speaker_or_style: str, text, text_position: Point | Alignments=None, width=None, style_nid=None, text_speed=None,
           font_color=None, font_type=None, dialog_box=None, num_lines=None, draw_cursor: bool=None,
-          message_tail=None, transparency=None, name_tag_bg=None, boop_sound=None, flags=None):
+          message_tail=None, transparency=None, name_tag_bg=None, boop_sound=None, name=None, flags=None):
     flags = flags or set()
     text = dialog.process_dialog_shorthand(text)
 
@@ -383,7 +385,7 @@ def speak(self: Event, speaker_or_style: str, text, text_position: Point | Align
     # the draw_cursor of the style we're about to resolve. __default supplies True
     manual_style = SpeakStyle(None, None, text_position, width, text_speed, font_color,
                               font_type, dialog_box, num_lines, draw_cursor, message_tail,
-                              transparency, name_tag_bg, boop_sound, flags)
+                              transparency, name_tag_bg, boop_sound, flags, name=name)
 
     style = self._resolve_speak_style(speaker_or_style, style_nid, manual_style)
     speaker = style.speaker or ''
@@ -431,7 +433,7 @@ def speak(self: Event, speaker_or_style: str, text, text_position: Point | Align
                           style_nid=style_nid, autosize=autosize, speed=style.speed,
                           font_color=style.font_color, font_type=style.font_type, num_lines=style.num_lines,
                           draw_cursor=style.draw_cursor, message_tail=style.message_tail, transparency=style.transparency,
-                          name_tag_bg=style.name_tag_bg, boop_sound=style.boop_sound, flags=flags)
+                          name_tag_bg=style.name_tag_bg, boop_sound=style.boop_sound, flags=flags, name=style.name)
         if portrait and 'autogray' in flags:
             self._saturate_portrait(portrait)
 
@@ -441,7 +443,7 @@ def speak(self: Event, speaker_or_style: str, text, text_position: Point | Align
             # Which means we must have held, so just process the whole dialog immediately
             new_dialog.warp_speed()
             if self.game.action_log:
-                action.do(action.LogDialog(new_dialog.speaker, new_dialog.plain_text))
+                action.do(action.LogDialog(new_dialog.speaker, new_dialog.plain_text, new_dialog.name))
         elif 'no_block' in flags:
             pass
         else:  # Usually we go to a dialog state
@@ -985,7 +987,7 @@ def load_unit(self: Event, unique_unit, team=None, ai=None, flags=None):
     level_unit_prefab = UniqueUnit(unit_nid, team, ai, None)
     new_unit = UnitObject.from_prefab(level_unit_prefab, self.game.current_mode)
     new_unit.party = self.game.current_party
-    self.game.full_register(new_unit)
+    action.do(action.RegisterUnit(new_unit))
 
 def make_generic(self: Event, nid, klass, level: int, team, ai=None, faction=None, animation_variant=None, item_list: Optional[List[str]]=None, flags=None):
     assign_unit = False
@@ -1046,8 +1048,10 @@ def create_unit(self: Event, unit, nid=None, level: Optional[int] = None, positi
     if not faction:
         faction = DB.factions[0].nid
     level_unit_prefab = GenericUnit(
-        unit_nid, unit.variant, level, unit.klass, faction, [item.nid for item in unit.items], [], unit.team, unit.ai)
+        unit_nid, unit.variant, level, unit.klass, faction, [item.nid for item in unit.items],
+        [skill.nid for skill in unit.skills_of_source_type(SourceType.PERSONAL)], unit.team, unit.ai)
     new_unit = UnitObject.from_prefab(level_unit_prefab, self.game.current_mode)
+    new_unit.affinity = unit.affinity
 
     if 'copy_stats' in flags:
         new_unit.stats = unit.stats.copy()
@@ -1221,10 +1225,7 @@ def kill_unit(self: Event, unit, flags=None):
         rescuer = self.game.get_rescuer(unit)
         action.execute(action.Separate(rescuer, unit, rescuer.position))
 
-    if not unit.position:
-        unit.dead = True
-    elif 'immediate' in flags:
-        unit.dead = True
+    if not unit.position or 'immediate' in flags:
         action.do(action.Die(unit))
     else:
         self.game.death.should_die(unit)
@@ -2500,6 +2501,10 @@ def promote(self: Event, global_unit, klass_list: Optional[List[NID]] = None, fl
         self.logger.error("promote: Couldn't find unit %s" % global_unit)
         return
     if klass_list:
+        for klass_nid in klass_list:
+            if klass_nid not in DB.classes:
+                self.logger.error("promote: No class %s in the database" % klass_nid)
+                return
         if len(klass_list) == 1:
             new_klass = klass_list[0]
         else:

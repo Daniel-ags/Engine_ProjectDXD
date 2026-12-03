@@ -90,6 +90,14 @@ class Pass(SkillComponent):
     def pass_through(self, unit):
         return True
 
+class CanBePassed(SkillComponent):
+    nid = 'can_be_passed'
+    desc = "Enemies can move through unit"
+    tag = SkillTags.MOVEMENT
+
+    def can_be_passed_through(self, unit):
+        return True
+
 class IgnoreTerrain(SkillComponent):
     nid = 'ignore_terrain'
     desc = "Unit will not be affected by terrain"

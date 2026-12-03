@@ -46,5 +46,40 @@ class MultiTargetEngageTests(unittest.TestCase):
         self.assertEqual(self.pairs(sequence(A, B), [[(1, 1), (2, 2)], [(3, 3), (4, 4)]]),
                          [('A', (1, 1)), ('A', (2, 2)), ('B', (3, 3)), ('B', (4, 4))])
 
+class ChooseTargetsTests(unittest.TestCase):
+    '''
+    The AI and events start combat against a single position. A multi-target item without
+    allow_same_target used to strike that position once per target
+    '''
+    def choose(self, item, valid, num_targets, allow_same=False):
+        game = MagicMock()
+        game.target_system.get_valid_targets = lambda unit, subitem: set(valid)
+        with patch.object(interaction.item_system, 'num_targets', lambda unit, i: num_targets[i.nid]), \
+             patch.object(interaction.item_system, 'allow_same_target', lambda unit, i: allow_same), \
+             patch.object(interaction, 'game', game):
+            return interaction.choose_targets(SimpleNamespace(nid='Fighter'), (5, 5), item)
+
+    def test_extra_targets_are_the_closest_others(self):
+        valid = [(5, 5), (5, 6), (7, 5), (9, 9)]
+        self.assertEqual(self.choose(A, valid, {'A': 3}), [[(5, 5), (5, 6), (7, 5)]])
+
+    def test_fewer_targets_when_no_more_are_left(self):
+        self.assertEqual(self.choose(A, [(5, 5)], {'A': 2}), [(5, 5)])
+
+    def test_allow_same_target_repeats_the_target(self):
+        self.assertEqual(self.choose(A, [(5, 5), (5, 6)], {'A': 2}, allow_same=True), [[(5, 5), (5, 5)]])
+
+    def test_single_target_item(self):
+        self.assertEqual(self.choose(A, [], {'A': 1}), [(5, 5)])
+
+    def test_sequence_subitems_take_distinct_targets(self):
+        valid = [(5, 5), (5, 6), (6, 6)]
+        self.assertEqual(self.choose(sequence(A, B), valid, {'A': 2, 'B': 1}),
+                         [[(5, 5), (5, 6)], (6, 6)])
+
+    def test_sequence_with_allow_same_target(self):
+        self.assertEqual(self.choose(sequence(A, B), [(5, 5)], {'A': 1, 'B': 2}, allow_same=True),
+                         [(5, 5), [(5, 5), (5, 5)]])
+
 if __name__ == '__main__':
     unittest.main()

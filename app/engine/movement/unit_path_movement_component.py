@@ -29,6 +29,8 @@ class UnitPathMovementComponent(MovementComponent):
         # Whether the camera keeps the unit in the middle of the screen, rather than
         # only as far in from the edges as the cursor is kept
         self.center: bool = center
+        # The last tile on the way where no other unit stands
+        self._last_free_position = self.unit.position
         self.start()
 
     def get_camera_position(self):
@@ -108,10 +110,15 @@ class UnitPathMovementComponent(MovementComponent):
                 movement_funcs.handle_terrain_traversal(self.unit, next_position, self.goal == next_position)
             else:  # This new position ain't valid
                 logging.debug("%s can't move any further", self.unit)
+                # A unit stopped while passing through another unit goes back
+                # to the last tile it had to itself, so no two units share a tile
+                self.unit.position = self._last_free_position
                 self.finish(surprise=True)
                 return
 
         self.unit.position = next_position
+        if not game.board.get_unit(next_position):
+            self._last_free_position = next_position
 
     def finish(self, surprise=False):
         """

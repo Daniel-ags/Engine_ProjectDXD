@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from enum import Enum
 import re
-from typing import Callable, List, Dict, Tuple
+from typing import Callable, List, Dict, Optional, Tuple
 
 from app.constants import WINHEIGHT, WINWIDTH
 from app.data.database.database import DB
@@ -109,13 +109,15 @@ class Dialog:
                  transparency=0.05,
                  name_tag_bg="name_tag",
                  boop_sound=None,
-                 flags=None):
+                 flags=None,
+                 name: Optional[str] = None):
         self.cursor = SPRITES.get("waiting_cursor")
         flags = flags or set()
 
         self.plain_text = text
         self.portrait = portrait
         self.speaker = speaker
+        self.name = name  # Shown in place of the speaker's own name
         self.style_nid = style_nid
         self.font_type = font_type
         self.font_color = font_color or "black"
@@ -335,33 +337,43 @@ class Dialog:
         """
         if not self.draw_cursor_flag or width <= 0:
             return width
-        words_before_waits = [len(text_funcs.line_chunk(block[:offset])) for offset in wait_offsets]
-        words_before_waits = [num_words for num_words in words_before_waits if num_words]
-        if not words_before_waits:
+        wait_offsets = [offset for offset in wait_offsets if block[:offset].strip()]
+        if not wait_offsets:
             return width
         allowance = self.cursor_gap + self.cursor.get_width()
         ceiling = WINWIDTH - 32  # determine_size clamps to this anyway
         # Widening can pull a word back up, lengthening a line again, so
         # settle it rather than growing once
         for _ in range(4):
-            lines = text_funcs.line_wrap(self.font_type, block, width)
-            needed = max(self._width_before_wait(lines, num_words) for num_words in words_before_waits) + allowance
+            line_starts = self._typed_line_starts(block, width)
+            needed = max(self._width_before_wait(block, line_starts, offset) for offset in wait_offsets) + allowance
             if needed <= width or width >= ceiling:
                 break
             width = min(needed, ceiling)
         return width
 
-    def _width_before_wait(self, lines: List[str], num_words: int) -> int:
+    def _typed_line_starts(self, block: str, width: int) -> List[int]:
+        """
+        Where each line of *block* starts once wrapped to *width* as `_next_char` wraps
+        it while typing: at each space the line takes the next word only if the line,
+        its spaces as written, still fits, and otherwise the space is dropped and a new
+        line starts after it
+        """
+        line_starts = [0]
+        for index, character in enumerate(block):
+            if character == ' ':
+                next_word = block[index + 1:].split(' ')[0]
+                if text_width(self.font_type, block[line_starts[-1]:index + 1 + len(next_word)]) > width:
+                    line_starts.append(index + 1)
+        return line_starts
+
+    def _width_before_wait(self, block: str, line_starts: List[int], offset: int) -> int:
         """
         Width of the text sharing a line with the waiting cursor, for the wait
-        that arrives *num_words* words into the wrapped *lines*
+        that arrives *offset* characters into *block*
         """
-        for line in lines:
-            words = text_funcs.line_chunk(line)
-            if num_words <= len(words):
-                return text_funcs.get_max_width(self.font_type, [' '.join(words[:num_words])])
-            num_words -= len(words)
-        return 0
+        line_start = max(start for start in line_starts if start <= offset)
+        return text_width(self.font_type, block[line_start:offset])
 
     def determine_height(self):
         self.text_height = self.font.height * self.num_lines
@@ -771,7 +783,9 @@ class Dialog:
             if self.portrait and self.tail:
                 self.draw_tail(surf, self.portrait)
             # Draw nametag
-            if not self.portrait and self.speaker and self.speaker != "Narrator":
+            if not self.portrait and self.name:
+                self.draw_nametag(surf, self.name)
+            elif not self.portrait and self.speaker and self.speaker != "Narrator":
                 self.draw_nametag(surf, speaker_name(self.speaker))
             # Draw text
             end_pos = self.draw_text(surf)
@@ -1024,6 +1038,7 @@ class Ending:
         self.title = title
         self.plain_text = text
         self.speaker = None  # Unused attribute to match Dialog
+        self.name = None  # Unused attribute to match Dialog
         self.unit = unit
         self.wait_for_input = wait_for_input
         self.font = FONT["text"]
@@ -1137,6 +1152,7 @@ class PairedEnding(Ending):
         self.right_title = right_title
         self.plain_text = text
         self.speaker = None  # Unused attribute to match Dialog
+        self.name = None  # Unused attribute to match Dialog
         self.left_unit = left_unit  # Used in stats
         self.right_unit = right_unit
         self.wait_for_input = wait_for_input
