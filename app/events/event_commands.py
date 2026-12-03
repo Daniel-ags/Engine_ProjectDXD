@@ -3041,6 +3041,7 @@ The outcome of the previous choice dialog can be accessed in `_last_choice`.
 
 * *Nid* is the name of this choice, which can be checked later to recall the player's decision.
 * *Title* is the text describing the choice, such as "which will you choose?"
+A long title wraps onto more lines by itself. Use `{br}` to start a new line where you want one, e.g. `Which path?{br}You cannot turn back.`
 * *Choices* is one of two things. It can be a *StringList*, i.e. a list of string choices, or it can be a Python Expression, which refers to a list of string choices.
 For example, `Eirika, Ephraim, Seth` would be a list of string choices. `[unit.nid for unit in game.get_units_in_party()]` is an expression that would evaluate to `Eirika, Ephraim, Seth`.
 What is the difference? The Python Expression will be constantly updated, which means that if the party changes, the choices will automatically change as well.
