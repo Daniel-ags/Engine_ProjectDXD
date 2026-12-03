@@ -8,7 +8,7 @@ from app.engine import (combat_calcs, item_funcs, item_system,
 from app.engine.movement import movement_funcs
 from app.engine.game_state import GameState
 from app.utilities import utils
-from app.utilities.typing import Pos
+from app.utilities.typing import NID, Pos
 from app.engine.combat.utils import resolve_weapon
 
 
@@ -123,11 +123,43 @@ class TargetSystem():
         """
         if pos is None:
             pos = unit.position
-        enemy_list = [u for u in self.game.units if u.position and skill_system.check_enemy(u, unit)]
-        if not enemy_list:
-            return -1  # No enemies
-        dist_list = [utils.calculate_distance(enemy.position, pos) for enemy in enemy_list]
-        return min(dist_list)
+        return self.distances_to_closest_enemy([unit], [pos])[0]
+
+    def distances_to_closest_enemy(self, units: List[UnitObject], positions: Optional[List[Pos]] = None) -> List[int]:
+        """For each of units, the distance in tiles from its position (or the
+        matching one of positions) to its closest enemy on the map, or -1 if it
+        has none.
+
+        Whether one unit is another's enemy is up to the first unit's skills
+        (skill_system.check_enemy). For the many units whose skills don't take
+        part in that, it is a matter of teams alone, so they are sorted by team
+        once for all of units, rather than asked again for each one.
+        """
+        if positions is None:
+            positions = [unit.position for unit in units]
+        on_map = [u for u in self.game.units if u.position]
+        # Units whose skills decide who is their enemy, asked about each unit
+        deciders = []
+        # The positions of every other unit, by team
+        team_positions: dict[NID, List[Pos]] = {}
+        for u in on_map:
+            if any(skill.components.with_hook('check_enemy') for skill in u.skills):
+                deciders.append(u)
+            else:
+                team_positions.setdefault(u.team, []).append(u.position)
+
+        enemy_positions_of_team: dict[NID, List[Pos]] = {}
+        distances = []
+        for unit, pos in zip(units, positions):
+            if unit.team not in enemy_positions_of_team:
+                enemy_positions_of_team[unit.team] = [
+                    p for team, team_pos in team_positions.items()
+                    if unit.team not in DB.teams.get_allies(team) for p in team_pos]
+            enemy_positions = enemy_positions_of_team[unit.team]
+            dists = [utils.calculate_distance(p, pos) for p in enemy_positions]
+            dists += [utils.calculate_distance(u.position, pos) for u in deciders if skill_system.check_enemy(u, unit)]
+            distances.append(min(dists) if dists else -1)
+        return distances
 
     def get_adjacent_positions(self, pos: Pos) -> List[Pos]:
         """Returns a list of adjacent positions to the given position that are within the game board bounds"""

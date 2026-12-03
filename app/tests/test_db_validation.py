@@ -1,10 +1,14 @@
 import logging
+import os
+import shutil
+import tempfile
 import unittest
 
 import app.engine.item_component_access as ICA
 import app.engine.skill_component_access as SCA
 from app.data.database.components import ComponentType
 from app.data.database.database import DB
+from app.data.database.teams import Team
 from app.data.resources.resources import RESOURCES
 from app.data.serialization.versions import CURRENT_SERIALIZATION_VERSION
 from app.data.validation.db_validation import DBChecker
@@ -124,6 +128,41 @@ class ReferenceValidationTests(ValidationTestCase):
                 make_break()
                 self.assertTrue(self.errors())
                 self.assertEqual([], self.warnings())
+
+
+class TeamValidationTests(ValidationTestCase):
+    def custom_sprite(self, name: str) -> None:
+        '''Puts a sprite by this name in a custom sprites folder of a copy of the
+        project's resources, without loading it'''
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder)
+        os.makedirs(os.path.join(folder, 'custom_sprites'))
+        shutil.copy('sprites/turnbanner_other.png', os.path.join(folder, 'custom_sprites', name + '.png'))
+        RESOURCES.main_folder = folder
+
+    def test_a_team_with_no_turn_banner_is_a_warning(self):
+        DB.teams.append(Team('rebels'))
+
+        self.assertEqual([], self.errors())
+        self.assert_one(self.warnings(), 'WARNING', 'rebels', 'turnbanner_rebels')
+
+    def test_a_team_with_a_custom_turn_banner(self):
+        DB.teams.append(Team('rebels'))
+        self.custom_sprite('turnbanner_rebels')
+
+        self.assertEqual([], self.warnings())
+
+    def test_a_team_with_a_custom_turn_banner_only_in_its_combat_color(self):
+        DB.teams.append(Team('rebels', combat_color='blue'))
+        self.custom_sprite('turnbanner_rebels_blue')
+
+        self.assertEqual([], self.warnings())
+
+    def test_a_team_with_a_custom_turn_banner_only_in_another_color_is_a_warning(self):
+        DB.teams.append(Team('rebels', combat_color='blue'))
+        self.custom_sprite('turnbanner_rebels_red')
+
+        self.assert_one(self.warnings(), 'rebels', 'turnbanner_rebels')
 
 
 class UnitValidationTests(ValidationTestCase):
@@ -369,7 +408,11 @@ class ComponentValidationTests(ValidationTestCase):
 
 
 class EventValidationTests(ValidationTestCase):
-    '''Only events written in Python are checked'''
+    '''
+    A Python event's mistakes are errors. One in the event language is a
+    warning, since the engine runs a line it can't read as a comment, as it
+    does one left behind by an older version of the engine
+    '''
 
     def add_event(self, *lines):
         event = EventPrefab('Checked')
@@ -388,9 +431,96 @@ class EventValidationTests(ValidationTestCase):
         self.add_event('#pyev1', '$not_a_real_command 100')
         self.assertEqual(1, len(self.errors()))
 
-    def test_an_event_in_the_plain_event_language_is_not_checked(self):
-        self.add_event('not_a_real_command;100')
+    def test_a_sound_event_has_nothing_to_report(self):
+        self.add_event('# A comment', '', 'if;True', 'wait;100', 'elif;False', 'else', 'end',
+                       'for;x;[1, 2]', 'wait;{x}', 'endf', 's;Seth;Hello|nid=hi')
+        self.assertEqual([], self.warnings())
+
+    def test_a_command_that_does_not_exist_is_a_warning_not_an_error(self):
+        self.add_event('wait;100', 'not_a_real_command;100')
         self.assertEqual([], self.errors())
+        self.assert_one(self.warnings(), "Event:'Global Checked'", 'Line 2: not_a_real_command;100',
+                        '"not_a_real_command" is not an event command')
+
+    def test_a_command_missing_an_argument(self):
+        self.add_event('give_item;Seth')
+        self.assert_one(self.warnings(), 'Line 1: give_item;Seth', 'The arguments do not fit give_item')
+
+    def test_a_command_given_too_many_arguments(self):
+        self.add_event('wait;100;200')
+        self.assert_one(self.warnings(), 'Line 1: wait;100;200', 'The arguments do not fit wait')
+
+    def test_an_if_without_its_end(self):
+        self.add_event('if;True', 'wait;100')
+        self.assert_one(self.warnings(), 'Line 1: if;True', 'if has no end to close it')
+
+    def test_an_end_without_its_if(self):
+        self.add_event('wait;100', 'end')
+        self.assert_one(self.warnings(), 'Line 2: end', 'end has no if before it to close')
+
+    def test_an_else_without_its_if(self):
+        self.add_event('else', 'wait;100')
+        self.assert_one(self.warnings(), 'Line 1: else', 'else has no if before it')
+
+    def test_an_item_the_project_does_not_have(self):
+        '''Named by its display name, as a designer often does, rather than its nid'''
+        self.add_event('give_item;101;Iron Sword')
+        self.assert_one(self.warnings(), 'Line 1: give_item;101;Iron Sword',
+                        'Item "Iron Sword" is not an item in this project')
+
+    def test_a_list_naming_one_class_the_project_does_not_have(self):
+        self.add_event('change_class;Eirika;Eirika_Great_Lord,%s' % MISSING)
+        self.assert_one(self.warnings(), 'KlassList "Eirika_Great_Lord,%s" is not a list of classes in this project' % MISSING)
+
+    def test_arguments_the_project_has(self):
+        self.add_event('change_class;Eirika;Eirika_Great_Lord', 'give_skill;Eirika;%s' % SKILL,
+                       'add_market_item;%s' % ITEM)
+        self.assertEqual([], self.warnings())
+
+    def test_an_item_or_skill_named_by_its_uid(self):
+        self.add_event('remove_item;Eirika;12', 'remove_skill;Eirika;42')
+        self.assertEqual([], self.warnings())
+
+    def test_an_argument_filled_in_as_the_event_runs_or_left_empty(self):
+        self.add_event('give_item;101;{var:prize}', 'give_item;{unit};{e:game.get_item(1).nid}',
+                       'make_generic;Bandit;Archer;1;player;;;;%s' % ITEM)
+        self.assertEqual([], self.warnings())
+
+    def test_an_end_closing_a_for(self):
+        self.add_event('for;x;[1, 2]', 'end')
+        reports = self.warnings()
+        self.assertEqual(2, len(reports), reports)
+        self.assertIn('end has no if before it to close', reports[1])
+        self.assertIn('for has no endf to close it', reports[0])
+
+
+class EquationValidationTests(ValidationTestCase):
+    def equation_errors(self) -> list:
+        return [error for error in self.errors() if 'Equation' in error]
+
+    def test_a_typo_in_a_stat(self):
+        DB.equations.get('HIT').expression = 'SKLL*2 + LCK//2'
+        self.assert_one(self.equation_errors(), "Equation:'HIT'", 'SKLL*2 + LCK//2', 'Not a stat or an equation: SKLL')
+
+    def test_a_typo_in_an_equation(self):
+        DB.equations.get('AVOID').expression = 'ATTACK_SPED*2'
+        self.assert_one(self.equation_errors(), "Equation:'AVOID'", 'Not a stat or an equation: ATTACK_SPED')
+
+    def test_an_expression_that_is_not_valid(self):
+        DB.equations.get('DAMAGE').expression = 'STR +'
+        self.assert_one(self.equation_errors(), "Equation:'DAMAGE'", 'Not a valid expression')
+
+    def test_a_stat_removed_while_an_equation_uses_it(self):
+        DB.stats.remove_key('LCK')
+        reports = [error for error in self.equation_errors() if "Equation:'HIT'" in error]
+        self.assert_one(reports, 'Not a stat or an equation: LCK')
+
+    def test_python_the_engine_runs(self):
+        """Builtins, the unit, strings, attributes and names a comprehension binds are all fine"""
+        DB.equations.get('RESCUE_AID').expression = \
+            "max(0, 25 - CON) if 'Mounted' in unit.tags else min(x for x in [CON, unit.level])"
+        DB.equations.get('HIT').expression = 'float(SKL) * 1.5 + abs(LCK - 2) + (lambda y: y)(SPD)'
+        self.assertEqual([], self.equation_errors())
 
 
 if __name__ == '__main__':

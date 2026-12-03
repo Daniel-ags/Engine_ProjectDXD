@@ -4,6 +4,7 @@ from PyQt5.QtWidgets import (QApplication, QDialog, QFrame, QHBoxLayout,
                              QLineEdit, QListView, QSplitter, QStyle,
                              QStyledItemDelegate, QTextEdit, QVBoxLayout)
 
+from app import dark_theme
 from app.editor.base_database_gui import CollectionModel
 
 class ShowComponentSearchDialog(QDialog):
@@ -55,7 +56,7 @@ class ShowComponentSearchDialog(QDialog):
         splitter = QSplitter(self)
         splitter.setOrientation(Qt.Horizontal)
         splitter.setChildrenCollapsible(False)
-        splitter.setStyleSheet("QSplitter::handle:horizontal {background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #eee, stop:1 #ccc); border: 1px solid #777; width: 13px; margin-top: 2px; margin-bottom: 2px; border-radius: 4px;}")
+        splitter.setStyleSheet(dark_theme.splitter_handle_style())
         splitter.addWidget(left_frame)
         splitter.addWidget(self.desc_box)
 

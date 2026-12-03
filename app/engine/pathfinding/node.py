@@ -1,8 +1,8 @@
 from __future__ import annotations
-from typing import Optional
 
 class Node():
-    __slots__ = ['reachable', 'cost', 'x', 'y', 'parent', 'g', 'h', 'f', 'true_f']
+    """A tile as pathfinding sees it. A search keeps what it finds about each node to itself"""
+    __slots__ = ['reachable', 'cost', 'x', 'y']
 
     def __init__(self, x: int, y: int, reachable: bool, cost: float):
         """
@@ -14,14 +14,6 @@ class Node():
         self.cost: float = cost
         self.x: int = x
         self.y: int = y
-        self.reset()
-
-    def reset(self) -> None:
-        self.parent: Optional[Node] = None
-        self.g: float = 0  # True distance to starting position (takes into account movement costs)
-        self.h: float = 0  # Approximate distance to goal position (only Euclidean/Manhattan)
-        self.f: float = 0  # Final heuristic (g + h)
-        self.true_f: float = 0  # f but does not include minor adjustment for preferring a straight line path
 
     def __gt__(self, n: float) -> bool:
         return self.cost > n
@@ -30,4 +22,4 @@ class Node():
         return self.cost < n
 
     def __repr__(self) -> str:
-        return "Node(%d, %d): cost=%d, g=%d, h=%d, f=%f, %s" % (self.x, self.y, self.cost, self.g, self.h, self.f, self.reachable)
+        return "Node(%d, %d): cost=%d, %s" % (self.x, self.y, self.cost, self.reachable)

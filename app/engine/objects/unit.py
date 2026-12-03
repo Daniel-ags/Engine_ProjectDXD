@@ -361,9 +361,10 @@ class UnitObject(Prefab):
     def get_max_hp(self) -> int:
         """
         Returns:
-            Unit's maximum HP
+            Unit's maximum HP, never less than 1, whatever its class,
+            stats and the HP equation give
         """
-        return equations.parser.hitpoints(self)
+        return max(1, equations.parser.hitpoints(self))
 
     def get_hp(self) -> int:
         """
@@ -373,7 +374,7 @@ class UnitObject(Prefab):
         return self.current_hp
 
     def set_hp(self, val: int):
-        self.current_hp = int(utils.clamp(val, 0, equations.parser.hitpoints(self)))
+        self.current_hp = int(utils.clamp(val, 0, self.get_max_hp()))
 
     def get_max_mana(self):
         """
@@ -439,6 +440,10 @@ class UnitObject(Prefab):
 
     def set_field(self, key: str, value: str):
         self._fields[key] = value
+
+    def remove_field(self, key: str):
+        '''Removes the unit's own value for key, so get_field falls back to its class's'''
+        del self._fields[key]
 
     def get_exp(self) -> int:
         """
@@ -698,12 +703,13 @@ class UnitObject(Prefab):
         target_nid = skill_nid if isinstance(skill_nid, str) else getattr(skill_nid, 'nid', skill_nid)
         return any(s.nid == target_nid for s in self.skills)
 
-    def add_skill(self, skill, source=None, source_type=SourceType.DEFAULT, test=False):
+    def add_skill(self, skill, source=None, source_type=SourceType.DEFAULT, test=False, index: Optional[int] = None):
         """
         # Adds skill to the UnitSkill list while checking if the skill already exists/stack is full
         # If so, removes the oldest displaceable skill and returns it
         # If no existing skill is displaceable AND the new skill is displaceable, returns the new skill back
         # Only actually adds the new skill on test=False
+        # At index in the list if given (where a removed skill was), else last
         """
         popped_skill = None
         stack_value = skill.stack.value if skill.stack else 1
@@ -717,23 +723,27 @@ class UnitObject(Prefab):
             if len(displaceable_skills) > 0:
                 popped_skill = displaceable_skills[0]
         if not test:
-            self._skills.append(UnitSkill(skill, source, source_type))
+            if index is None:
+                self._skills.append(UnitSkill(skill, source, source_type))
+            else:
+                self._skills.insert(index, UnitSkill(skill, source, source_type))
             self._visible_skills_cache = None
         return popped_skill
 
     def remove_skill(self, skill, source, source_type=SourceType.DEFAULT, test=False):
         """
-        # Removes the given skill and returns it along with its source and source type
+        # Removes the given skill and returns its source, its source type and
+        # the index it had in the UnitSkill list
         # If the given skill cannot be removed, returns nothing
         # Only actually removes the skill on test=False
         """
         removed_skill_info = None
         to_remove = None
-        for s in self._skills:
+        for idx, s in enumerate(self._skills):
             same_source = s.source == source and s.source_type == source_type
             if s.skill_obj.uid == skill.uid and \
                     (s.source_type.removable or same_source):
-                removed_skill_info = (s.source, s.source_type)
+                removed_skill_info = (s.source, s.source_type, idx)
                 to_remove = s
         if not test and to_remove:
             self._skills.remove(to_remove)
@@ -754,6 +764,9 @@ class UnitObject(Prefab):
     @property
     def all_skills(self) -> List[SkillObject]:
         return [s.get() for s in self._skills]
+
+    def skills_of_source_type(self, source_type: SourceType) -> List[SkillObject]:
+        return [s.get() for s in self._skills if s.source_type == source_type]
 
     @property
     def skills(self) -> List[SkillObject]:
@@ -1199,13 +1212,13 @@ class UnitObject(Prefab):
                   'items': [item.uid for item in self.items],
                   'name': self.name,
                   'desc': self.desc,
-                  'tags': self._tags,
-                  'stats': self.stats,
-                  'growths': self.growths,
-                  'growth_points': self.growth_points,
-                  'stat_cap_modifiers': self.stat_cap_modifiers,
+                  'tags': self._tags.copy(),
+                  'stats': self.stats.copy(),
+                  'growths': self.growths.copy(),
+                  'growth_points': self.growth_points.copy(),
+                  'stat_cap_modifiers': self.stat_cap_modifiers.copy(),
                   'starting_position': self.starting_position,
-                  'wexp': self.wexp,
+                  'wexp': self.wexp.copy(),
                   'portrait_nid': self.portrait_nid,
                   'affinity': self.affinity,
                   # Aura children are intentionally not serialized; they are re-derived
@@ -1215,7 +1228,7 @@ class UnitObject(Prefab):
                              for skill_info in self._skills if skill_info.source_type != SourceType.AURA],
                   'learned_skills': list(self.learned_skills),
                   'class_skills': list(self.class_skills),
-                  'notes': self.notes,
+                  'notes': self.notes.copy(),
                   'current_hp': self.current_hp,
                   'current_mana': self.current_mana,
                   'current_fatigue': self.current_fatigue,
@@ -1224,7 +1237,7 @@ class UnitObject(Prefab):
                   'built_guard': self.built_guard,
                   'dead': self.dead,
                   'action_state': self.get_action_state(),
-                  '_fields': self._fields,
+                  '_fields': self._fields.copy(),
                   'equipped_weapon': self.equipped_weapon.uid if self.equipped_weapon else None,
                   'equipped_accessory': self.equipped_accessory.uid if self.equipped_accessory else None,
                   }

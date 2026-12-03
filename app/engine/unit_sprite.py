@@ -19,17 +19,31 @@ from app.utilities import utils
 
 from app.engine.sprites import SPRITES
 from app.engine.sound import get_sound_thread
-from app.engine import engine, image_mods, gui, health_bar, equations
+from app.engine import engine, image_mods, gui, health_bar
 from app.engine import item_funcs, item_system, skill_system, particles, status_heal_effect
 import app.engine.config as cf
 from app.engine.animations import Animation
 from app.engine.game_state import game
+from app.engine.utils.ltcache import ltcached
 from app.utilities.typing import NID, Color3
 
 import logging
 
 # The color map sprites are outlined in, in their blue palette (color 15 on the GBA)
 MAP_SPRITE_OUTLINE: Color3 = (64, 56, 56)
+
+@ltcached
+def target_icons(unit: UnitObject, hovered_unit: UnitObject) -> Tuple[str, ...]:
+    """
+    The markers over unit while hovered_unit is hovered: those of unit's items and of
+    hovered_unit's skills. Worked out once until the game state next changes, since
+    every unit on the screen asks for them every frame
+    """
+    icons = []
+    for item in item_funcs.get_all_items(unit):
+        icons += item_system.target_icon(unit, item, hovered_unit)
+    icons += skill_system.target_icon(hovered_unit, unit)
+    return tuple(icons)
 
 def swap_arc_frames(distance: int) -> int:
     """
@@ -847,13 +861,14 @@ class UnitSprite():
     def draw_markers(self, surf, cull_rect):
         # Talk Options
         cur_unit = None
-        if game.state.current() == 'free':
+        state = game.state.current()
+        if state == 'free':
             cur_unit = game.cursor.get_hover()
-        elif game.state.current() in ('move', 'menu', 'item', 'item_child', 'item_discard',
-                                      'weapon_choice', 'spell_choice', 'targeting',
-                                      'combat_targeting', 'item_targeting'):
+        elif state in ('move', 'menu', 'item', 'item_child', 'item_discard',
+                       'weapon_choice', 'spell_choice', 'targeting',
+                       'combat_targeting', 'item_targeting'):
             cur_unit = game.cursor.cur_unit
-        elif game.state.current() == 'free_roam':
+        elif state == 'free_roam':
             cur_unit = game.get_roam_unit()
         if not cur_unit:
             return surf
@@ -864,20 +879,18 @@ class UnitSprite():
         frame = (engine.get_time() // 100) % 8
         offset = [0, 0, 0, 1, 2, 2, 2, 1][frame]
         markers = []
-        if game.is_roam() and game.state.current() == 'free_roam' and game.state.state[-1].get_closest_unit(must_have_talk=True) and \
+        if game.is_roam() and state == 'free_roam' and game.state.state[-1].get_closest_unit(must_have_talk=True) and \
                 (self.unit.nid, cur_unit.nid) in game.talk_options and (self.unit.nid, cur_unit.nid) not in game.talk_hidden:
             markers.append('talk')
         elif (cur_unit.nid, self.unit.nid) in game.talk_options and (cur_unit.nid, self.unit.nid) not in game.talk_hidden:
             markers.append('talk')
-        if (game.is_roam() and game.state.current() == 'free_roam' and
+        if (game.is_roam() and state == 'free_roam' and
                 game.state.state[-1].get_visit_region() and
                 game.state.state[-1].roam_unit and
                 game.state.state[-1].roam_unit.nid == self.unit.nid):
             markers.append('interact')
         if cur_unit.team == 'player':
-            for item in item_funcs.get_all_items(self.unit):
-                markers += item_system.target_icon(self.unit, item, cur_unit)
-            markers += skill_system.target_icon(cur_unit, self.unit)
+            markers += target_icons(self.unit, cur_unit)
         markers = [SPRITES.get('marker_%s' % marker) for marker in markers if marker]
         markers = [_ for _ in markers if _]  # Only include non-None
         if markers:
@@ -894,7 +907,7 @@ class UnitSprite():
            (cf.SETTINGS['hp_map_team'] == 'Ally' and self.unit.team in DB.teams.allies) or \
            (cf.SETTINGS['hp_map_team'] == 'Enemy' and self.unit.team in DB.teams.enemies):
             if (cf.SETTINGS['hp_map_cull'] == 'All') or \
-               (cf.SETTINGS['hp_map_cull'] == 'Wounded' and self.unit.get_hp() < equations.parser.hitpoints(self.unit)):
+               (cf.SETTINGS['hp_map_cull'] == 'Wounded' and self.unit.get_hp() < self.unit.get_max_hp()):
                 return True
         return False
 

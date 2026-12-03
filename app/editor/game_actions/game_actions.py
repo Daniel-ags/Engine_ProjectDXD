@@ -9,8 +9,8 @@ from app.editor.settings import MainSettingsController
 from app.editor.settings.preference_definitions import Preference
 from app.engine import driver, engine, game_state
 from app.engine.utils import garbage
-from PyQt5.QtWidgets import QApplication, QMessageBox
-from PyQt5.QtGui import QFont
+from app.extensions.message_box import show_error_message
+from PyQt5.QtWidgets import QApplication
 
 from app.events.python_eventing.errors import EventError
 
@@ -19,18 +19,14 @@ def handle_exception(e: Exception):
     logging.exception(e)
     if isinstance(e, EventError):
         # error in python eventing
-        msg = "Engine crashed. \nException occurred during event execution:\n" + str(e)
+        msg = "Engine crashed.\nException occurred during event execution:"
+        details = str(e)
     else:
-        msg = "Engine crashed. \nFor more detailed logs, please click View Logs in the Extra menu.\n" + traceback.format_exc()
+        msg = "Engine crashed.\nFor more detailed logs, please click View Logs in the Extra menu."
+        details = traceback.format_exc()
     settings = MainSettingsController()
     if settings.get_preference(Preference.CRASH_LOGS):
-        error_msg = QMessageBox()
-        error_msg.setFont(QFont("consolas"))
-        error_msg.setFixedWidth(1200)
-        error_msg.setIcon(QMessageBox.Critical)
-        error_msg.setText(msg)
-        error_msg.setWindowTitle("Engine Fatal Error")
-        error_msg.exec_()
+        show_error_message("Engine Fatal Error", msg, details)
     # Required to close window (reason: Unknown)
     engine.terminate(True)
 

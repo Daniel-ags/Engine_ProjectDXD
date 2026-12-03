@@ -301,6 +301,26 @@ class FormRefreshTests(unittest.TestCase):
         source = frame.name_filtered_model.mapToSource(frame.level_filtered_model.mapToSource(index))
         self.assertIs(event, DB.events[source.row()])
 
+    def test_the_event_editor_shows_nothing_once_every_event_of_its_level_is_deleted_then_a_new_one(self):
+        from app.editor.edit_history import HISTORY
+        dialog, form = self.event_editor()
+        frame = dialog.tab.left_frame
+        level_nid = next(event.level_nid for event in DB.events if event.level_nid)
+        frame.level_filter_box.edit.setValue(level_nid)
+        while frame.level_filtered_model.rowCount() > 0:
+            frame.view.setCurrentIndex(frame.level_filtered_model.index(0, 0))
+            frame.delete()
+
+        HISTORY.commit()  # As focus moving to another window does, which resets the tab
+        dialog.tab.reset()
+        self.app.processEvents()
+        self.assertFalse(form.isEnabled())
+
+        frame.new()
+        self.assertEqual(level_nid, form.current.level_nid)
+        self.assertIs(form.current, DB.events[-1])
+        self.assertTrue(form.isEnabled())
+
     def option_widget(self, option):
         from PyQt5.QtWidgets import QWidget
         from app.editor.overworld_editor.node_menu_properties import ModifyOptionsWidget

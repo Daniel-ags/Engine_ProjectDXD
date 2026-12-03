@@ -575,11 +575,14 @@ NOTE: Speak styles persist through events. It's recommended to load your speak s
 so you will be able to use them throughout the entire game, even during *Test Event* or *Support Room*.
 
 NOTE: You can set the `__default` speak style, which will automatically apply to all speak commands thereafter.
+
+Setting *Name* along with *Speaker* shows every line spoken in the style under that name in the dialog log:
+`speak_style;john_angry;Speaker=JohnAngry;Name=John`, then `speak;john_angry;Now I'm mad!`.
 """
 
     keywords = ['Style']
-    optional_keywords = ['Speaker', 'Position', 'Width', 'Speed', 'FontColor', 'FontType', 'Background', 'NumLines', 'DrawCursor', 'MessageTail', 'Transparency', 'NameTagBg', 'BoopSound']
-    keyword_types = ['Nid', 'Speaker', 'AlignOrPosition', 'Width', 'Float', 'FontColor', 'Font', 'MaybeSprite', 'WholeNumber', 'Bool', 'MaybeSprite', 'Float', 'MaybeSprite', 'Sound']
+    optional_keywords = ['Speaker', 'Position', 'Width', 'Speed', 'FontColor', 'FontType', 'Background', 'NumLines', 'DrawCursor', 'MessageTail', 'Transparency', 'NameTagBg', 'BoopSound', 'Name']
+    keyword_types = ['Nid', 'Speaker', 'AlignOrPosition', 'Width', 'Float', 'FontColor', 'Font', 'MaybeSprite', 'WholeNumber', 'Bool', 'MaybeSprite', 'Float', 'MaybeSprite', 'Sound', 'String']
     _flags = ['low_priority', 'hold', 'no_popup', 'fit', 'no_talk', 'no_sound', 'autogray']
 
 class Speak(EventCommand):
@@ -595,6 +598,9 @@ Causes the *Speaker* to speak some *Text*. If *Speaker* is a portrait nid that i
 *Text* will appear in a box with the *Speaker* as the name label.
 
 *TextSpeed* indicates the speed of the text - higher numbers are slower.
+
+*Name* is the name shown for the *Speaker* in the dialog log and on the name label, in place of the *Speaker* itself
+(or, for a unit, its name). Useful when one character has several portraits, such as `JohnAngry`, that should all show as `John`.
 
 The pipe | symbol can be used within the *Text* body to insert a line break.
 
@@ -619,8 +625,8 @@ Extra flags:
         """
 
     keywords = ['SpeakerOrStyle', 'Text']
-    optional_keywords = ['TextPosition', 'Width', 'StyleNid', 'TextSpeed', 'FontColor', 'FontType', 'DialogBox', 'NumLines', 'DrawCursor', 'MessageTail', 'Transparency', 'NameTagBg', 'BoopSound']
-    keyword_types = ['Speaker', 'String', 'AlignOrPosition', 'Width', 'DialogVariant', 'Float', 'FontColor', 'Font', 'MaybeSprite', 'WholeNumber', 'Bool', 'MaybeSprite', 'Float', 'MaybeSprite', 'Sound']
+    optional_keywords = ['TextPosition', 'Width', 'StyleNid', 'TextSpeed', 'FontColor', 'FontType', 'DialogBox', 'NumLines', 'DrawCursor', 'MessageTail', 'Transparency', 'NameTagBg', 'BoopSound', 'Name']
+    keyword_types = ['Speaker', 'String', 'AlignOrPosition', 'Width', 'DialogVariant', 'Float', 'FontColor', 'Font', 'MaybeSprite', 'WholeNumber', 'Bool', 'MaybeSprite', 'Float', 'MaybeSprite', 'Sound', 'String']
     _flags = ['low_priority', 'hold', 'no_popup', 'fit', 'no_block', 'no_talk', 'no_sound', 'autogray']
 
 class Say(EventCommand):
@@ -629,12 +635,18 @@ class Say(EventCommand):
 
     desc = \
         """
+Python events only; in a text event, use **speak**. Works exactly like **speak**, except that it takes any number of *Text* arguments,
+each shown on a line of its own: `$say "Eirika" "First line" "Second line"`.
+
 Causes the *Speaker* to speak some *Text*. If *Speaker* is a portrait nid that is currently displayed on screen,
 *Text* will appear in a speech bubble from that portrait. If *Speaker* is left blank,
 *Text* will appear in a box with no name label. For all other values of *Speaker*,
 *Text* will appear in a box with the *Speaker* as the name label.
 
 *TextSpeed* indicates the speed of the text - higher numbers are slower.
+
+*Name* is the name shown for the *Speaker* in the dialog log and on the name label, in place of the *Speaker* itself
+(or, for a unit, its name). Useful when one character has several portraits, such as `JohnAngry`, that should all show as `John`.
 
 The pipe | symbol can be used within the *Text* body to insert a line break.
 
@@ -659,8 +671,8 @@ Extra flags:
         """
 
     keywords = ['SpeakerOrStyle', '*Text']
-    optional_keywords = ['TextPosition', 'Width', 'StyleNid', 'TextSpeed', 'FontColor', 'FontType', 'DialogBox', 'NumLines', 'DrawCursor', 'MessageTail', 'Transparency', 'NameTagBg', 'BoopSound']
-    keyword_types = ['Speaker', '*String', 'AlignOrPosition', 'Width', 'DialogVariant', 'Float', 'FontColor', 'Font', 'MaybeSprite', 'WholeNumber', 'Bool', 'MaybeSprite', 'Float', 'MaybeSprite', 'Sound']
+    optional_keywords = ['TextPosition', 'Width', 'StyleNid', 'TextSpeed', 'FontColor', 'FontType', 'DialogBox', 'NumLines', 'DrawCursor', 'MessageTail', 'Transparency', 'NameTagBg', 'BoopSound', 'Name']
+    keyword_types = ['Speaker', '*String', 'AlignOrPosition', 'Width', 'DialogVariant', 'Float', 'FontColor', 'Font', 'MaybeSprite', 'WholeNumber', 'Bool', 'MaybeSprite', 'Float', 'MaybeSprite', 'Sound', 'String']
     _flags = ['low_priority', 'hold', 'no_popup', 'fit', 'no_block', 'no_talk', 'no_sound', 'autogray']
 
 class Unhold(EventCommand):
@@ -3029,6 +3041,7 @@ The outcome of the previous choice dialog can be accessed in `_last_choice`.
 
 * *Nid* is the name of this choice, which can be checked later to recall the player's decision.
 * *Title* is the text describing the choice, such as "which will you choose?"
+A long title wraps onto more lines by itself. Use `{br}` to start a new line where you want one, e.g. `Which path?{br}You cannot turn back.`
 * *Choices* is one of two things. It can be a *StringList*, i.e. a list of string choices, or it can be a Python Expression, which refers to a list of string choices.
 For example, `Eirika, Ephraim, Seth` would be a list of string choices. `[unit.nid for unit in game.get_units_in_party()]` is an expression that would evaluate to `Eirika, Ephraim, Seth`.
 What is the difference? The Python Expression will be constantly updated, which means that if the party changes, the choices will automatically change as well.

@@ -84,6 +84,8 @@ class Action():
             value = ('region', value.nid)
         elif isinstance(value, list):
             value = ('list', [Action.save_obj(v) for v in value])
+        elif isinstance(value, tuple):
+            value = ('tuple', [Action.save_obj(v) for v in value])
         elif isinstance(value, Action):
             value = ('action', value.save())
         else:
@@ -124,6 +126,8 @@ class Action():
             return game.get_region(value[1])
         elif value[0] == 'list':
             return [Action.restore_obj(v) for v in value[1]]
+        elif value[0] == 'tuple':
+            return tuple(Action.restore_obj(v) for v in value[1])
         elif value[0] == 'action':
             name, value = value[1][0], value[1][1]
             action = getattr(sys.modules[__name__], name)
@@ -690,7 +694,7 @@ class ResetUnitVars(Action):
         self.old_current_mana = self.unit.get_mana()
 
     def do(self):
-        self.unit.set_hp(min(self.unit.get_hp(), equations.parser.hitpoints(self.unit)))
+        self.unit.set_hp(min(self.unit.get_hp(), self.unit.get_max_hp()))
         self.unit.set_mana(min(self.unit.get_mana(), equations.parser.get_mana(self.unit)))
 
     def reverse(self):
@@ -1505,7 +1509,15 @@ class TradeItem(Action):
         recalc_unit(self.unit2)
 
     def reverse(self):
-        self.swap(self.unit1, self.unit2, self.item2, self.item1, self.item_index2, self.item_index1)
+        # Each item goes back to its old owner, in its old slot
+        if self.item1:
+            self.unit2.remove_item(self.item1)
+        if self.item2:
+            self.unit1.remove_item(self.item2)
+        if self.item1:
+            self.unit1.insert_item(self.item_index1, self.item1)
+        if self.item2:
+            self.unit2.insert_item(self.item_index2, self.item2)
 
         recalc_unit(self.unit1)
         recalc_unit(self.unit2)
@@ -2229,9 +2241,14 @@ class AddWexp(Action):
         if self.current_value > self.old_value:
             for weapon_rank in reversed(DB.weapon_ranks):
                 if self.old_value < weapon_rank.requirement and self.current_value >= weapon_rank.requirement:
-                    game.alerts.append(banner.GainWexp(self.unit, weapon_rank.rank, self.weapon_type))
+                    # A unit gains rank in weapon types it cannot use (yet) without being told of it
+                    usable = self.weapon_type in unit_funcs.usable_wtypes(self.unit)
+                    if usable:
+                        game.alerts.append(banner.GainWexp(self.unit, weapon_rank.rank, self.weapon_type))
                     game.events.trigger(triggers.UnitWeaponRankUp(self.unit, self.weapon_type, self.old_value, weapon_rank.rank))
-                    game.state.change('alert')
+                    # Above the event the trigger pushed, so the banner shows before it runs
+                    if usable:
+                        game.state.change('alert')
                     break
 
     def execute(self):
@@ -2425,7 +2442,8 @@ class ChangeField(Action):
         self.unit = unit
         self.value = value
         self.key = key
-        self.old_value = self.unit._fields.get(key, '')
+        # None when the unit has no such field of its own
+        self.old_value = self.unit._fields.get(key)
         self.should_increment = should_increment
 
     def do(self):
@@ -2436,7 +2454,10 @@ class ChangeField(Action):
         self.unit.set_field(self.key, self.value)
 
     def reverse(self):
-        self.unit.set_field(self.key, self.old_value)
+        if self.old_value is None:
+            self.unit.remove_field(self.key)
+        else:
+            self.unit.set_field(self.key, self.old_value)
 
 class SetUnitNote(Action):
     def __init__(self, unit: UnitObject, key: str, value: str):
@@ -2977,12 +2998,19 @@ class RemoveLore(Action):
 
 
 class LogDialog(Action):
-    def __init__(self, speaker: str, plain_text: str):
+    def __init__(self, speaker: str, plain_text: str, name: Optional[str]):
         self.speaker = speaker
         self.plain_text = plain_text
+        self.name = name  # Shown in place of the speaker's own name
+
+    @classmethod
+    def restore(cls, ser_dict: Dict[str, Tuple[str, Any]]) -> LogDialog:
+        # Saves from before a speaker could be given a name have none
+        ser_dict.setdefault('name', ('generic', None))
+        return super().restore(ser_dict)
 
     def do(self):
-        game.dialog_log.append((self.speaker, self.plain_text))
+        game.dialog_log.append(self.speaker, self.plain_text, self.name)
 
     def reverse(self):
         game.dialog_log.pop()
@@ -3675,8 +3703,8 @@ class RemoveSkill(Action):
         if true_remove:
             skill_system.before_true_remove(self.unit, skill)
         skill.owner_nid = None
-        removed_source, removed_source_type = self.unit.remove_skill(skill, self.source, self.source_type)
-        self.removed_skills.append((skill, removed_source, removed_source_type))
+        removed_source, removed_source_type, removed_index = self.unit.remove_skill(skill, self.source, self.source_type)
+        self.removed_skills.append((skill, removed_source, removed_source_type, removed_index))
 
         if skill.aura and self.unit.position and game.board and game.tilemap:
             game.boundary.unregister_unit_auras(self.unit)
@@ -3721,10 +3749,14 @@ class RemoveSkill(Action):
 
     @recalculate_unit
     def reverse(self):
-        for skill, source, source_type in self.removed_skills:
+        # Each skill back in the place it had in the unit's skills, which
+        # decides which of two with the same nid is active. The last removed
+        # goes back first, so each place is as it was when it was removed.
+        # A save from before the places were kept has none, and appends
+        for skill, source, source_type, *index in reversed(self.removed_skills):
             skill_system.before_add(self.unit, skill)
             skill.owner_nid = self.unit.nid
-            self.unit.add_skill(skill, source, source_type)
+            self.unit.add_skill(skill, source, source_type, index=index[0] if index else None)
 
             if skill.aura and self.unit.position and game.board and game.tilemap:
                 game.boundary.unregister_unit_auras(self.unit)

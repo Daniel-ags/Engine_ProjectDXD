@@ -106,6 +106,36 @@ def engage(attacker: UnitObject, positions: list, main_item: ItemObject, skip: b
         combat = MapCombat(attacker, main_item, items, target_positions, main_targets, splashes, script, total_rounds)
     return combat
 
+def choose_targets(unit: UnitObject, target: tuple, item: ItemObject) -> list:
+    """
+    Fills out the targets of an item used against the single position `target`,
+    in the shape `engage` takes: one entry per item (or sequence subitem), a list
+    of positions for a multi-target item. Without `allow_same_target` (checked on
+    the sequence item itself for its subitems, as the player's targeting does),
+    each further target is the valid target closest to `target` not yet chosen,
+    and an item takes fewer targets than it could when no more are left.
+    """
+    subitems = item.subitems if item.sequence_item else [item]
+    allow_same_target = item_system.allow_same_target(unit, item)
+    chosen = []
+    targets = []
+    for subitem in subitems:
+        num_targets = item_system.num_targets(unit, subitem)
+        if allow_same_target:
+            positions = [target] * num_targets
+        elif num_targets == 1 and target not in chosen:
+            positions = [target]
+        else:
+            unused = game.target_system.get_valid_targets(unit, subitem) - set(chosen)
+            if target not in chosen:
+                unused.add(target)
+            closest = sorted(unused, key=lambda pos: (utils.calculate_distance(target, pos), pos))
+            # A sequence subitem with no unused target left falls back on the main target
+            positions = closest[:num_targets] or [target]
+        chosen += positions
+        targets.append(positions if len(positions) > 1 else positions[0])
+    return targets
+
 def start_combat(unit: UnitObject, target: tuple, item: ItemObject, skip: bool = False,
                  ai_combat: bool = False, event_combat: bool = False, script: list = None,
                  total_rounds: int = 1, arena: bool = False, force_animation: bool = False, 
@@ -113,21 +143,7 @@ def start_combat(unit: UnitObject, target: tuple, item: ItemObject, skip: bool =
     """
     Target is a position tuple
     """
-    # Set up the target positions
-    if item.sequence_item:
-        targets = []
-        for subitem in item.subitems:
-            num_targets = item_system.num_targets(unit, subitem)
-            if num_targets > 1:
-                targets.append([target] * num_targets)
-            else:
-                targets.append(target)
-    else:
-        num_targets = item_system.num_targets(unit, item)
-        if num_targets > 1:
-            targets = [[target] * num_targets]
-        else:
-            targets = [target]
+    targets = choose_targets(unit, target, item)
 
     # State change happens first, so if anything changes state during 
     # initialization of combat, that will happen before combat really

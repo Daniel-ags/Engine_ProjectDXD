@@ -1,12 +1,33 @@
 import math, random
 
 from enum import IntEnum
+from typing import Dict, Tuple
 
 from app.constants import TILEX, WINWIDTH, WINHEIGHT, TILEWIDTH, TILEHEIGHT, FPS
 from app.engine.sprites import SPRITES
 
 from app.engine import engine, image_mods
 from app.engine.game_state import game
+from app.utilities import utils
+
+# A particle's sprite at each alpha it has been drawn at, made once. A particle's sprite
+# lasts the whole game, and a fading particle is drawn at a new alpha nearly every frame
+_translucent_sprites: Dict[Tuple[engine.Surface, int], engine.Surface] = {}
+_blended_sprites: Dict[Tuple[engine.Surface, int], engine.Surface] = {}
+
+def translucent(sprite: engine.Surface, transparency: float) -> engine.Surface:
+    """image_mods.make_translucent of a particle's sprite"""
+    key = (sprite, utils.clamp(255 - int(255 * transparency), 0, 255))
+    if key not in _translucent_sprites:
+        _translucent_sprites[key] = image_mods.make_translucent(sprite, transparency)
+    return _translucent_sprites[key]
+
+def translucent_blend(sprite: engine.Surface, alpha: float) -> engine.Surface:
+    """image_mods.make_translucent_blend of a particle's sprite"""
+    key = (sprite, int(255 - utils.clamp(alpha, 0, 255)))
+    if key not in _blended_sprites:
+        _blended_sprites[key] = image_mods.make_translucent_blend(sprite, alpha)
+    return _blended_sprites[key]
 
 class RateMethod(IntEnum):
     CONSTANT = 0
@@ -102,8 +123,8 @@ class SimpleParticleSystem():
             self.update()
 
     def draw(self, surf, offset_x=0, offset_y=0):
-        for particle in self.particles:
-            particle.draw(surf, offset_x, offset_y)
+        surf.fblits([particle.blit_args(offset_x, offset_y) for particle in self.particles],
+                    self.particle.blend_flags)
 
 class MapParticleSystem(SimpleParticleSystem):
     def __init__(self, nid, particle, abundance, bounds, size, blend=None, blend_type=engine.BLEND_RGB_ADD):
@@ -144,11 +165,14 @@ class MapParticleSystem(SimpleParticleSystem):
     def draw(self, surf, offset_x=0, offset_y=0):
         if self.blend:
             engine.blit(surf, self.blend, (0, 0), None, self.blend_type)
-        for particle in self.particles:
-            particle.draw(surf, offset_x, offset_y)
+        surf.fblits([particle.blit_args(offset_x, offset_y) for particle in self.particles],
+                    self.particle.blend_flags)
 
 class Particle():
     sprite = None
+    # How every particle of the kind is blended onto the surface. Its system draws
+    # them all in one call
+    blend_flags = 0
 
     def reset(self, pos):
         self.x, self.y = pos
@@ -158,9 +182,9 @@ class Particle():
     def update(self):
         raise NotImplementedError
 
-    def draw(self, surf, offset_x=0, offset_y=0):
-        pos = (self.x - offset_x, self.y - offset_y)
-        surf.blit(self.sprite, pos)
+    def blit_args(self, offset_x=0, offset_y=0) -> Tuple[engine.Surface, Tuple[float, float]]:
+        """What to draw and where"""
+        return self.sprite, (self.x - offset_x, self.y - offset_y)
 
 class Raindrop(Particle):
     sprite = SPRITES.get('particle_raindrop')
@@ -218,12 +242,12 @@ class Smoke(Particle):
         elif self.y < -32:
             self.remove_me_flag = True
 
-    def draw(self, surf, offset_x=0, offset_y=0):
+    def blit_args(self, offset_x=0, offset_y=0):
         if self.y < WINHEIGHT//2:
             sprite = self.top_sprite
         else:
             sprite = self.bottom_sprite
-        surf.blit(sprite, (self.x + offset_x, self.y + offset_y))
+        return sprite, (self.x + offset_x, self.y + offset_y)
 
 _fire_sprite = SPRITES.get('particle_fire')
 class Fire(Particle):
@@ -256,16 +280,20 @@ class Fire(Particle):
         else:
             self.remove_me_flag = True
 
-    def draw(self, surf, offset_x=0, offset_y=0):
+    def blit_args(self, offset_x=0, offset_y=0):
         # Fire does obey camera offset
-        surf.blit(self.sprite, (self.x, self.y))
+        return self.sprite, (self.x, self.y)
 
+_snow_sprite = SPRITES.get('particle_snow')
 class Snow(Particle):
-    full_sprite = SPRITES.get('particle_snow')
+    if _snow_sprite:
+        sprites = [engine.subsurface(_snow_sprite, (0, i * 8, 8, 8)) for i in range(3)]
+    else:
+        sprites = []
 
     def reset(self, pos):
         super().reset(pos)
-        self.sprite = engine.subsurface(self.full_sprite, (0, random.randint(0, 2) * 8, 8, 8))
+        self.sprite = random.choice(self.sprites)
         speeds = [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0, 3.25, 3.5]
         self.y_speed = random.choice(speeds)
         x_speeds = speeds[:speeds.index(self.y_speed) + 1]
@@ -344,9 +372,8 @@ class LightMote(Particle):
                 self.remove_me_flag = True
                 self.transparency = 1.
 
-    def draw(self, surf, offset_x=0, offset_y=0):
-        sprite = image_mods.make_translucent(self.sprite, self.transparency)
-        surf.blit(sprite, (self.x - offset_x, self.y - offset_y))
+    def blit_args(self, offset_x=0, offset_y=0):
+        return translucent(self.sprite, self.transparency), (self.x - offset_x, self.y - offset_y)
 
 class DarkMote(LightMote):
     sprite = SPRITES.get('particle_dark_mote')
@@ -377,12 +404,12 @@ class SwitchTileParticle(Particle):
         if self.y < self.orig_pos[1] - self.height:
             self.remove_me_flag = True
 
-    def draw(self, surf, offset_x=0, offset_y=0):
-        sprite = image_mods.make_translucent(self.sprite, self.transparency)
-        surf.blit(sprite, (self.x - offset_x, self.y - offset_y))
+    def blit_args(self, offset_x=0, offset_y=0):
+        return translucent(self.sprite, self.transparency), (self.x - offset_x, self.y - offset_y)
 
 class PurpleMote(Particle):
     sprite = SPRITES.get('particle_purple_mote')
+    blend_flags = engine.BLEND_RGB_ADD
 
     def reset(self, pos):
         super().reset(pos)
@@ -409,10 +436,8 @@ class PurpleMote(Particle):
                 self.remove_me_flag = True
                 self.transparency = 1.
 
-    def draw(self, surf, offset_x=0, offset_y=0):
-        alpha = 255 * self.transparency
-        sprite = image_mods.make_translucent_blend(self.sprite, alpha)
-        engine.blit(surf, sprite, (self.x - offset_x, self.y - offset_y), None, engine.BLEND_RGB_ADD)
+    def blit_args(self, offset_x=0, offset_y=0):
+        return translucent_blend(self.sprite, 255 * self.transparency), (self.x - offset_x, self.y - offset_y)
 
 class EventTileParticle(Particle):
     sprite = SPRITES.get('particle_light_mote')
@@ -444,9 +469,8 @@ class EventTileParticle(Particle):
             self.remove_me_flag = True
             self.transparency = 1.
 
-    def draw(self, surf, offset_x=0, offset_y=0):
-        sprite = image_mods.make_translucent(self.sprite, self.transparency)
-        surf.blit(sprite, (self.x - offset_x, self.y - offset_y))
+    def blit_args(self, offset_x=0, offset_y=0):
+        return translucent(self.sprite, self.transparency), (self.x - offset_x, self.y - offset_y)
 
 class FirePillar(Particle):
     if _fire_sprite:
@@ -480,9 +504,6 @@ class FirePillar(Particle):
             self.sprite = self.sprites[-6]
         else:
             self.remove_me_flag = True
-
-    def draw(self, surf, offset_x=0, offset_y=0):
-        surf.blit(self.sprite, (self.x - offset_x, self.y - offset_y))
 
 # As on the GBA (WfxSnow_Init and the rest), there are 64 particles of rain, snow or sand to
 # every 256 by 256 pixels, about 37 on the screen, and each is drawn every other frame: so

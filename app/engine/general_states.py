@@ -6,6 +6,7 @@ from enum import Enum
 
 from app.constants import TILEWIDTH, TILEHEIGHT, WINWIDTH, WINHEIGHT, TILEX
 from app.data.database.database import DB
+from app.data.resources.resources import RESOURCES
 from app.engine.objects.unit import UnitObject
 from app.events.regions import RegionType
 from app.events import triggers, event_commands
@@ -22,13 +23,14 @@ from app.engine import engine, action, menus, image_mods, \
     banner, save, phase, skill_system, item_system, \
     item_funcs, ui_view, base_surf, gui, background, dialog, \
     text_funcs, equations, evaluate, supports
+from app.engine.animations import Animation
 from app.engine.combat import base_combat, interaction
 from app.engine.selection_helper import SelectionHelper
 from app.engine.abilities import ABILITIES, PRIMARY_ABILITIES, OTHER_ABILITIES, TradeAbility, SupplyAbility
 from app.engine.input_manager import get_input_manager
 from app.engine.fluid_scroll import FluidScroll
 from app.engine.utils import garbage
-from app.utilities import threads
+from app.utilities import threads, utils
 
 import logging
 
@@ -75,6 +77,13 @@ class LoadingState(State):
         get_sound_thread().set_sfx_volume(cf.SETTINGS['sound_volume'])
         self.level_nid = game.level_nid
 
+        anim = RESOURCES.animations.get('LoadingScreen')
+        if anim:
+            self.anim = Animation(anim, (WINWIDTH//2, WINHEIGHT//2), loop=True)
+            self.anim.use_center()
+        else:
+            self.anim = None
+
     def start_loading(self):
         self.loading_threads = []
         # load music used in the level
@@ -89,6 +98,8 @@ class LoadingState(State):
             self.loading_threads.append(threads.start(get_sound_thread().load_songs, (level_songs,)))
 
     def update(self):
+        if self.anim:
+            self.anim.update()
         if self.loading_threads is None:
             if self.frames_waited == self.frames_before_loading:
                 self.start_loading()
@@ -106,6 +117,8 @@ class LoadingState(State):
 
     def draw(self, surf):
         surf.blit(SPRITES.get('bg_black'), (0, 0))
+        if self.anim:
+            self.anim.draw(surf)
         return surf
 
     def end(self):
@@ -2832,6 +2845,7 @@ class AIState(MapState):
             not unit.finished and
             not unit.has_run_ai and
             unit.team == game.phase.get_current()]
+        valid_units = self.awake_units(valid_units)
         if not valid_units:
             return None
         # Check if any members of group
@@ -2845,6 +2859,20 @@ class AIState(MapState):
         return self.first_to_act(valid_units)
 
     @staticmethod
+    def awake_units(units: List[UnitObject]) -> List[UnitObject]:
+        """
+        The units within the level var _ai_wake_radius tiles of a player unit
+        on the map, or all of them if it is not set. The others sleep through
+        their phase, so a big map's far units cost nothing
+        """
+        wake_radius = game.level_vars.get('_ai_wake_radius')
+        if not wake_radius:
+            return units
+        player_positions = [u.position for u in game.units if u.position and u.team == 'player']
+        return [unit for unit in units
+                if any(utils.calculate_distance(unit.position, pos) <= wake_radius for pos in player_positions)]
+
+    @staticmethod
     def first_to_act(units: List[UnitObject]) -> UnitObject:
         """
         The unit with the highest AI priority, and among those the closest to
@@ -2853,8 +2881,9 @@ class AIState(MapState):
         """
         priority = {unit: DB.ai.get(unit.get_ai()).priority for unit in units}
         top = max(priority.values())
-        return min((unit for unit in units if priority[unit] == top),
-                   key=game.target_system.distance_to_closest_enemy)
+        candidates = [unit for unit in units if priority[unit] == top]
+        distances = game.target_system.distances_to_closest_enemy(candidates)
+        return min(zip(candidates, distances), key=lambda pair: pair[1])[0]
 
     def take_input(self, event):
         # Skip combats while START is held down

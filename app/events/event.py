@@ -40,6 +40,10 @@ from app.utilities.typing import NID, Color3, Point
 class EvaluateException(EventError):
     what = "Could not evaluate expression."
 
+class CommandFailedError(EventError):
+    '''An event command raised: names the event and line, and what went wrong'''
+    what = "Event command failed."
+
 class Event():
     skippable = {"wait", "bop_portrait", "sound",
                  "location_card", "credits", "ending"}
@@ -216,9 +220,8 @@ class Event():
                 if self.text_boxes:
                     if self.text_boxes[-1].is_done():
                         if dialog_log:
-                            speaker = self.text_boxes[-1].speaker
-                            plain_text = self.text_boxes[-1].plain_text
-                            action.do(action.LogDialog(speaker, plain_text))
+                            box = self.text_boxes[-1]
+                            action.do(action.LogDialog(box.speaker, box.plain_text, box.name))
                         self.state = 'processing'
                         if self.text_boxes[-1].is_complete():
                             self.text_boxes.pop()
@@ -368,7 +371,10 @@ class Event():
             except EventError as e:
                 raise e
             except Exception as e:
-                raise Exception("Event execution failed with error in command %s" % self.processor.get_source_line(self.processor.get_current_line())) from e
+                line = self.processor.get_current_line()
+                exc = CommandFailedError(self.nid, line + 1, self.processor.get_source_line(line))
+                exc.what = '%s: %s' % (type(e).__name__, e)
+                raise exc from e
 
     def skip(self, super_skip: bool = False):
         self.do_skip = True
@@ -607,20 +613,22 @@ class Event():
             skill = skill[0]
         return unit, skill
 
-    def _resolve_speak_style(self, speaker_or_style, *styles) -> SpeakStyle:
+    def _resolve_speak_style(self, speaker_or_style, style_nid: Optional[NID], manual_style: SpeakStyle) -> SpeakStyle:
+        """
+        The style a speak line is drawn with: the default style, then the
+        line's StyleNid, then a style named in its speaker slot, then the
+        keywords of the line itself, each overriding the settings before it
+        """
         curr_style = self.game.speak_styles['__default'].copy()
-        styles = list(styles)
         if isinstance(speaker_or_style, SpeakStyle):
             o_style = speaker_or_style
         else:
             if not isinstance(speaker_or_style, str):
                 speaker_or_style = self._resolve_nid(speaker_or_style)
             o_style = self.game.speak_styles.get(speaker_or_style)
-        if o_style:
-            styles.append(o_style)
-        else:
+        if not o_style:
             curr_style.speaker = speaker_or_style
-        for style in styles:
+        for style in (style_nid, o_style, manual_style):
             if isinstance(style, str):
                 style = self.game.speak_styles.get(style)
             if style:

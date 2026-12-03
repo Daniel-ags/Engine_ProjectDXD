@@ -29,10 +29,13 @@ sequences.
 '''
 from __future__ import annotations
 
+import contextlib
+import enum
+import logging
 import os
 import pickle
 import unittest
-from typing import Callable, Optional
+from typing import Callable, Iterator, Optional
 from unittest.mock import patch
 
 import pygame
@@ -51,6 +54,8 @@ from app.engine.objects.item import ItemObject
 from app.engine.objects.skill import SkillObject
 from app.engine.sound import get_sound_thread
 from app.engine.state_machine import StateMachine
+from app.events.triggers import GenericTrigger
+from app.utilities import threads
 from app.utilities.typing import NID, Pos
 
 FRAME_MS = 1000 // FPS
@@ -141,6 +146,28 @@ def _start_engine():
     ANIMATION_COUNTERS.reset()
     battle_animation.battle_anim_registry.clear()
 
+@contextlib.contextmanager
+def logged_errors_fail() -> Iterator[None]:
+    '''
+    Fails on any error logged inside it. An event command that can't do what
+    it's asked (a unit or class that doesn't exist, a command misspelled)
+    logs an error and carries on, which a test would otherwise never notice
+    '''
+    errors: list[str] = []
+
+    class ErrorHandler(logging.Handler):
+        def emit(self, record: logging.LogRecord):
+            errors.append(record.getMessage())
+
+    handler = ErrorHandler(logging.ERROR)
+    logging.getLogger().addHandler(handler)
+    try:
+        yield
+    finally:
+        logging.getLogger().removeHandler(handler)
+    if errors:
+        raise AssertionError('Errors were logged: %s' % errors)
+
 class EngineHarness():
     '''
     Runs the engine frame by frame with a fake clock. Exceptions from a state
@@ -162,10 +189,20 @@ class EngineHarness():
         # was a third of the time the tests that play a level took
         self._phase_banner_patch = patch.object(PhaseIn, 'update', return_value=True)
         self._phase_banner_patch.start()
+        # Background work (loading a level's music) runs to completion where it
+        # starts, as in the browser build. On a thread it takes real time,
+        # which the fake clock outruns by thousands of frames
+        self._threads_patch = patch.object(threads, 'CAN_START_THREADS', False)
+        self._threads_patch.start()
+        # While set, anything that runs until a state presses SELECT whenever
+        # an event or an alert is on top: through every line of dialog, as a
+        # player reading along would, and the first option of any choice
+        self.click_through_events = False
 
     def close(self):
         self._true_time_patch.stop()
         self._phase_banner_patch.stop()
+        self._threads_patch.stop()
 
     @property
     def game(self) -> GameState:
@@ -183,13 +220,16 @@ class EngineHarness():
     def load(self, s_dict: dict):
         '''
         Loads a save as the title screen's Load Game does (TitleLoadState),
-        from a pickled copy, since a save on disk is a pickle
+        from a pickled copy, since a save on disk is a pickle. The copy comes
+        first: a save holds some of the game's own objects, such as its game
+        vars, which build_new clears
         '''
+        s_dict = pickle.loads(pickle.dumps(s_dict))
         game = self.game
         game.state.clear()
         game.state.process_temp_state()
         game.build_new()
-        game.load(pickle.loads(pickle.dumps(s_dict)))
+        game.load(s_dict)
         save.set_next_uids(game)
 
     def round_trip(self) -> tuple[dict, dict]:
@@ -223,7 +263,10 @@ class EngineHarness():
         for _ in range(max_frames):
             if condition():
                 return
-            self.step()
+            if self.click_through_events and self.state in ('event', 'alert'):
+                self.press('SELECT')
+            else:
+                self.step()
         if not condition():
             raise AssertionError('%s not reached in %d frames; state stack is %s'
                                  % (description, max_frames, self.game.state.state_names()))
@@ -282,6 +325,17 @@ class EngineHarness():
             self.press('DOWN')
         raise AssertionError('No option %r in %s' % (option, [opt.get() for opt in menu.options]))
 
+    # === Events ===
+    def start_event(self, script: str):
+        '''From the free state, starts an event made of script's commands'''
+        self.game.events._add_event_from_script('harness_event', script, GenericTrigger())
+
+    def run_event(self, script: str, max_frames: int = 600):
+        '''Plays an event made of script's commands, and waits for the free state again'''
+        with logged_errors_fail():
+            self.start_event(script)
+            self.run_until_state('free', max_frames)
+
     # === Turns ===
     def move_unit(self, unit_nid: NID, pos: Pos):
         '''Moves a unit to pos and stops at its action menu'''
@@ -314,6 +368,54 @@ class EngineHarness():
         '''Runs through the other phases until the player can act on turn'''
         self.run_until(lambda: self.game.turncount == turn and self.state == 'free' and not self.game.state.temp_state,
                        max_frames, 'player phase of turn %d' % turn)
+
+def _is_shareable(value) -> bool:
+    '''What a save must not share with the game: what the game changes in place (an enum never changes)'''
+    return isinstance(value, (dict, list, set)) or \
+        (type(value).__module__.startswith('app.') and not isinstance(value, enum.Enum))
+
+def shared_with_game(s_dict: dict, game: GameState) -> list[str]:
+    '''
+    Every place in a save that holds a dict, list, set or game object the
+    live game holds too. The game pickles a save on a thread while play goes
+    on, so the save must hold copies: a shared one can change before the
+    thread pickles it, or change size while it does
+    '''
+    live: set[int] = set()
+    seen: set[int] = set()
+
+    def walk_live(value, depth: int):
+        if id(value) in seen or depth > 8:
+            return
+        seen.add(id(value))
+        if _is_shareable(value):
+            live.add(id(value))
+        if isinstance(value, dict):
+            for sub_value in value.values():
+                walk_live(sub_value, depth + 1)
+        elif isinstance(value, (list, set, tuple)):
+            for sub_value in value:
+                walk_live(sub_value, depth + 1)
+        elif type(value).__module__.startswith('app.') and hasattr(value, '__dict__'):
+            for sub_value in vars(value).values():
+                walk_live(sub_value, depth + 1)
+
+    walk_live(game, 0)
+    shared = []
+
+    def walk_save(value, path: str):
+        if _is_shareable(value) and id(value) in live:
+            shared.append(path or '/')
+            return
+        if isinstance(value, dict):
+            for key, sub_value in value.items():
+                walk_save(sub_value, '%s/%s' % (path, key))
+        elif isinstance(value, (list, tuple)):
+            for idx, sub_value in enumerate(value):
+                walk_save(sub_value, '%s/%d' % (path, idx))
+
+    walk_save(s_dict, '')
+    return shared
 
 def diff_saves(before, after, path: str = '') -> list[str]:
     '''

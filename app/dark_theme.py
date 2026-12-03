@@ -7,6 +7,7 @@ from typing import Dict, Optional
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QColor, QPalette
+from PyQt5.QtWidgets import QApplication
 
 WHITE = QColor(255, 255, 255)
 BLACK = QColor(0, 0, 0)
@@ -52,6 +53,17 @@ base_palette = QPalette()
 def css_rgb(color, a=False):
     """Get a CSS `rgb` or `rgba` string from a `QtGui.QColor`."""
     return ("rgba({}, {}, {}, {})" if a else "rgb({}, {}, {})").format(*color.getRgb())
+
+def splitter_handle_style() -> str:
+    """
+    The stylesheet of the wide handle between an editor's list and its form, in the
+    current theme's colors: from its buttons' color to its scroll bars' handles'
+    """
+    top = QApplication.palette().color(QPalette.Button)
+    bottom = get_theme().highlight_color
+    return ("QSplitter::handle:horizontal {background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 %s, stop:1 %s); "
+            "border: 1px solid %s; width: 13px; margin-top: 2px; margin-bottom: 2px; border-radius: 4px;}"
+            % (css_rgb(top), css_rgb(bottom), css_rgb(bottom)))
 
 class EventSyntaxHighlightingPalette():
     line_number_color: QColor

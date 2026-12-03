@@ -9,6 +9,7 @@ from PyQt5.QtWidgets import (QCheckBox, QDoubleSpinBox, QFormLayout, QFrame, QGr
                              QTreeView, QVBoxLayout, QWidget, QTabWidget,
                              QScrollArea, QLayout)
 
+from app import dark_theme
 from app.data.database.constants import Constant, ConstantCatalog, ConstantType, ConstantTag
 from app.data.database.database import DB
 from app.editor.edit_history import HISTORY
@@ -871,7 +872,7 @@ class ConstantDatabase(DatabaseTab):
         self.splitter.setChildrenCollapsible(False)
         self.splitter.addWidget(left_section)
         self.splitter.addWidget(bool_section)
-        self.splitter.setStyleSheet("QSplitter::handle:horizontal {background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #eee, stop:1 #ccc); border: 1px solid #777; width: 13px; margin-top: 2px; margin-bottom: 2px; border-radius: 4px;}")
+        self.splitter.setStyleSheet(dark_theme.splitter_handle_style())
 
         self.true_layout = QHBoxLayout(self)
         self.setLayout(self.true_layout)

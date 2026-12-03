@@ -173,7 +173,8 @@ class ProjectFileBackend():
             any_errors = checker.validate_for_errors()
             has_fatal_errors = bool(any_errors)
         except Exception as e:
-            QMessageBox.warning(self.parent, "Validation warning", "Validation failed with error. Please send this message to the devs.\nYour save will continue as normal.\nException:\n" + traceback.format_exc())
+            show_warning_message("Validation warning", "Validation failed with error. Please send this message to the devs.\nYour save will continue as normal.",
+                                 detailed_text=traceback.format_exc(), parent=self.parent)
             has_fatal_errors = False
 
         # Returns whether we successfully saved

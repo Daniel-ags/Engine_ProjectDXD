@@ -48,6 +48,21 @@ def cut_icon(sheet: QtGui.QPixmap, x: int, y: int, width: int, height: int) -> Q
     return ICON_CUTS.get((sheet.cacheKey(), x, y, width, height), lambda: QtGui.QPixmap.fromImage(
         convert_colorkey(sheet.copy(x, y, width, height).toImage())))
 
+def boxed_thumbnail(pixmap: Optional[QtGui.QPixmap], size: int) -> QtGui.QPixmap:
+    """
+    The pixmap shrunk to fit a square of size, keeping its shape, and centered in it:
+    a list's rows then start their text at the same place, whatever shape each picture is.
+    With no pixmap, the square is empty.
+    """
+    box = QtGui.QPixmap(size, size)
+    box.fill(Qt.transparent)
+    if pixmap is not None:
+        fitted = pixmap.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        painter = QtGui.QPainter(box)
+        painter.drawPixmap((size - fitted.width()) // 2, (size - fitted.height()) // 2, fitted)
+        painter.end()
+    return box
+
 def rgb_convert(conversion: Dict[Color3, Color3]) -> Dict[QtGui.qRgb, QtGui.qRgb]:
     return {QtGui.qRgb(*k): QtGui.qRgb(*v) for k, v in conversion.items()}
 

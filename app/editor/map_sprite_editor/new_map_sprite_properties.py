@@ -3,8 +3,9 @@ import os
 from PyQt5.QtWidgets import QWidget, QHBoxLayout, QVBoxLayout, QCheckBox, \
     QGridLayout, QPushButton, QSizePolicy, QFrame, QSplitter, QButtonGroup
 from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QPixmap, QPainter, QImage, QColor
+from PyQt5.QtGui import QPixmap, QPainter, QImage, QColor, QIcon, QTransform
 
+from app import dark_theme
 from app.data.database.database import DB
 from app.data.resources.combat_anims import Frame
 from app.extensions.custom_gui import PropertyBox, PropertyCheckBox
@@ -91,11 +92,18 @@ class NewMapSpriteProperties(QWidget):
         self.button_group.buttonPressed.connect(self.button_clicked)
         self.buttons = [self.up_arrow, self.left_arrow, self.right_arrow, self.down_arrow, self.focus]
         positions = [(0, 1), (1, 0), (1, 2), (2, 1), (1, 1)]
-        text = ["^", "<-", "->", "v", "O"]
+        tooltips = ["Walking up", "Walking left", "Walking right", "Walking down", "Selected"]
+        # The walking buttons all show the one up arrow, turned to face their way
+        up_arrow = QPixmap(f"{dark_theme.get_theme().icon_dir()}/up.png")
+        turns = [0, -90, 90, 180]
         for idx, button in enumerate(self.buttons):
             button_section.addWidget(button, *positions[idx])
             button.setCheckable(True)
-            button.setText(text[idx])
+            if idx < len(turns):
+                button.setIcon(QIcon(up_arrow.transformed(QTransform().rotate(turns[idx]))))
+            else:
+                button.setText("O")
+            button.setToolTip(tooltips[idx])
             button.setMaximumWidth(40)
             # button.clicked.connect(self.a_button_clicked)
             self.button_group.addButton(button)

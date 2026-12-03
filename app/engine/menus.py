@@ -1,7 +1,6 @@
 from __future__ import annotations
-from typing import List, Optional
 
-import math, string
+import functools, math, string
 from typing import List, Optional, Tuple, Union
 
 from app.constants import TILEX, WINWIDTH, WINHEIGHT
@@ -489,6 +488,10 @@ class Choice(Simple):
     def set_fake_cursor(self, val):
         self.fake_cursor_idx = val
 
+    def item_help_box(self, item: ItemObject):
+        """The help box of an item an option tells of"""
+        return multi_desc.PagedHelpDialog(help_menu.ItemHelpDialog(item), item, multi_desc.PageType.ITEM, self.owner)
+
     def create_options(self, options, info_descs=None):
         self.options.clear()
         is_library = False
@@ -504,11 +507,11 @@ class Choice(Simple):
                         option = menu_options.ConvoyItemOption(idx, option, self.owner)
                     else:
                         option = menu_options.ItemOption(idx, option)
-                    option.help_box = option.get_help_box()
+                    option.help_box = help_menu.DeferredHelpDialog(option.get_help_box)
                     self.options.append(option)
                 elif isinstance(option, SkillObject):
                     option = menu_options.SkillOption(idx, option)
-                    option.help_box = option.get_help_box()
+                    option.help_box = help_menu.DeferredHelpDialog(option.get_help_box)
                     self.options.append(option)
                 elif isinstance(option, lore.Lore):
                     option = menu_options.LoreOption(idx, option)
@@ -525,9 +528,9 @@ class Choice(Simple):
                     if info_descs:
                         desc = info_descs[idx]
                         if isinstance(desc, ItemObject): # Uses special item description for items
-                            option.help_box = multi_desc.PagedHelpDialog(help_menu.ItemHelpDialog(desc), desc, multi_desc.PageType.ITEM, self.owner)
+                            option.help_box = help_menu.DeferredHelpDialog(functools.partial(self.item_help_box, desc))
                         elif desc:
-                            option.help_box = help_menu.HelpDialog(desc)
+                            option.help_box = help_menu.DeferredHelpDialog(functools.partial(help_menu.HelpDialog, desc))
                     self.options.append(option)
 
         if self.hard_limit:
@@ -771,11 +774,15 @@ class Choice(Simple):
         end_index = self.scroll + self.limit
         choices = self.options[self.scroll:end_index]
         running_height = self.y_offset
+        # Each row can be pointed at all the way across, as far as its highlight is drawn
+        row_width = self.get_menu_width()
+        if len(self.options) > self.limit:
+            row_width -= 8  # Leaving the scroll bar
         idxs, rects = [], []
         for idx, choice in enumerate(choices):
             top = topleft[1] + 4 + running_height
             left = topleft[0]
-            rect = (left, top, choice.width(), choice.height())
+            rect = (left, top, row_width, choice.height())
             rects.append(rect)
             idxs.append(self.scroll + idx)
 
@@ -808,7 +815,7 @@ class Inventory(Choice):
         # Get items
         for idx, item in enumerate(items):
             option = menu_options.ItemOption(idx, item)
-            option.help_box = option.get_help_box()
+            option.help_box = help_menu.DeferredHelpDialog(option.get_help_box)
             self.options.append(option)
         # Get empty options in the middle
         for num in range(num_items - len(items)):
@@ -817,7 +824,7 @@ class Inventory(Choice):
         # Get accessories
         for idx, item in enumerate(accessories):
             option = menu_options.ItemOption(idx, item)
-            option.help_box = option.get_help_box()
+            option.help_box = help_menu.DeferredHelpDialog(option.get_help_box)
             self.options.append(option)
         # Get empty options at the end
         for num in range(num_accessories - len(accessories)):
@@ -860,7 +867,7 @@ class Shop(Choice):
                 option = menu_options.StockValueItemOption(idx, option, self.disp_value, self.stock[idx])
             else:
                 option = self.default_option(idx, option, self.disp_value)
-            option.help_box = option.get_help_box()
+            option.help_box = help_menu.DeferredHelpDialog(option.get_help_box)
             self.options.append(option)
 
         if self.hard_limit:

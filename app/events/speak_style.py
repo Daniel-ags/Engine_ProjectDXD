@@ -13,7 +13,8 @@ class SpeakStyle(Prefab):
                  width: int = None, speed: float = None, font_color: str = None,
                  font_type: str = None, background: str = None, num_lines: int = None,
                  draw_cursor: bool = None, message_tail: str = None, transparency: float = None,
-                 name_tag_bg: str = None, boop_sound: str = None, flags: Set[str] = None):
+                 name_tag_bg: str = None, boop_sound: str = None, flags: Set[str] = None,
+                 name: str = None):
         self.nid: NID = nid
         self.speaker: NID = speaker
         self.position: Alignments | Tuple[int, int] = position
@@ -29,6 +30,13 @@ class SpeakStyle(Prefab):
         self.name_tag_bg: str = name_tag_bg
         self.boop_sound: str = boop_sound
         self.flags: Set[str] = flags or set()
+        # The name the dialog log and name label show, in place of the speaker's own
+        self.name: str = name
+
+    def save(self) -> Dict:
+        s_dict = super().save()
+        s_dict['flags'] = self.flags.copy()
+        return s_dict
 
     def copy(self) -> SpeakStyle:
         return self.restore(self.as_dict())

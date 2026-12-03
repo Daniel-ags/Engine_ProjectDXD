@@ -1,12 +1,15 @@
 from __future__ import annotations
 from dataclasses import dataclass, field
+import os
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from app import sprites
 from app.data.database import references
 from app.data.database.components import Component, ComponentType
 from app.data.database.database import Database
 from app.data.database.database_types import DatabaseType as DType
 from app.data.database.database_validator import DatabaseValidatorEngine
+from app.data.database import equations
 from app.data.database.item_components import ItemTags
 from app.data.database.level_units import GenericUnit, UniqueUnit
 from app.data.database.levels import OBJECTIVE_KEYS, LevelPrefab
@@ -18,7 +21,7 @@ from app.data.validation.utils import LTType
 import app.data.validation.validation_errors as ltdb
 from app.events.event_version import EventVersion
 from app.events.python_eventing.analyzer import PyEventAnalyzer
-from app.events import event_commands
+from app.events import event_checks, event_commands
 from app.events.regions import Region
 from app.utilities.typing import NID
 
@@ -204,13 +207,44 @@ class DBChecker():
             res.errors += self._val_or_err(unit.alternate_classes, DType.CLASSES, u_err.field("Alternate Classes"))
         return res
 
+    def validate_teams(self) -> ValidationResult:
+        """A team with no turn banner of its own, in its combat color or uncolored,
+        shows the 'other' team's banner at the start of its phase"""
+        res = ValidationResult()
+        names = sprites.sprite_names(os.path.join(self.resources.main_folder, 'custom_sprites'))
+        for team in self.db.teams:
+            banner = 'turnbanner_' + team.nid
+            if banner not in names and banner + '_' + team.combat_color not in names:
+                res.warnings.append(ltdb.Error(DType.TEAMS, team.nid).to_warn().msg(
+                    "No turn banner sprite '%s' in custom_sprites, so its phase starts with the 'other' team's banner" % banner))
+        return res
+
+    def validate_equations(self) -> ValidationResult:
+        stat_nids = [stat.nid for stat in self.db.stats]
+        equation_nids = [equation.nid for equation in self.db.equations if equation.expression]
+        all_errors = []
+        for equation in self.db.equations:
+            if equation.expression:
+                problem = equations.expression_problem(equation.expression, stat_nids, equation_nids)
+                if problem:
+                    all_errors.append(ltdb.Error(DType.EQUATIONS, equation.nid).msg('%s\n    %s' % (equation.expression, problem)))
+        return ValidationResult(all_errors)
+
     def validate_events(self) -> ValidationResult:
         alz = PyEventAnalyzer(self.db.events)
         all_errors = []
+        all_warnings = []
         for event in self.db.events:
             if event.version() != EventVersion.EVENT:
                 all_errors += alz.verify_event(event.nid, event.source)
-        return ValidationResult(all_errors)
+            else:
+                # Warnings, not errors: a line the engine can't read runs as a
+                # comment, as one left behind by an older engine version does,
+                # and an argument naming nothing may sit in a branch never taken
+                e_err = ltdb.Error(DType.EVENTS, event.nid).to_warn()
+                for line_num, line, problem in event_checks.event_problems(event.source, self.db, self.resources):
+                    all_warnings.append(e_err.msg('Line %d: %s\n    %s' % (line_num, line.strip(), problem)))
+        return ValidationResult(all_errors, all_warnings)
 
     def validate_references(self) -> ValidationResult:
         """Every reference the reference schema declares that names nothing, as a
@@ -281,6 +315,7 @@ class DBChecker():
 
     def validate_for_errors(self) -> List:
         all_errors = self.validate_events().errors
+        all_errors += self.validate_equations().errors
         all_errors += self.validate_items_and_skills().errors
         all_errors += self.validate_levels().errors
         all_errors += self.validate_units().errors
@@ -291,6 +326,7 @@ class DBChecker():
         all_warnings += self.validate_items_and_skills().warnings
         all_warnings += self.validate_levels().warnings
         all_warnings += self.validate_units().warnings
+        all_warnings += self.validate_teams().warnings
         all_warnings += self.validate_references().warnings
         all_warnings += self.validate_resource_references().warnings
         return all_warnings

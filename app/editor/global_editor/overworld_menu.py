@@ -11,7 +11,11 @@ from app.data.database.overworld import OverworldPrefab
 from app.extensions.custom_gui import RightClickListView
 from app.editor.base_database_gui import DragDropCollectionModel
 import app.editor.tilemap_editor as tilemap_editor
+import app.editor.utilities as editor_utilities
 from app.utilities import str_utils
+
+# Each overworld's map is shown shrunk into a square this many pixels across
+THUMBNAIL_SIZE = 64
 
 
 class OverworldDatabase(QWidget):
@@ -27,7 +31,7 @@ class OverworldDatabase(QWidget):
 
         self.view = RightClickListView((deletion_func, None, None), self)
         self.view.setMinimumSize(128, 320)
-        self.view.setIconSize(QSize(64, 64))
+        self.view.setIconSize(QSize(THUMBNAIL_SIZE, THUMBNAIL_SIZE))
         self.view.currentChanged = self.on_map_changed
         self.view.doubleClicked.connect(self.on_double_click)
 
@@ -89,10 +93,8 @@ class OverworldModel(DragDropCollectionModel):
         elif role == Qt.DecorationRole:
             overworld = self._data[index.row()]
             res = RESOURCES.tilemaps.get(overworld.tilemap)
-            if res:
-                image = tilemap_editor.draw_tilemap(res)
-                img = QIcon(QPixmap.fromImage(image))
-                return img
+            pix = QPixmap.fromImage(tilemap_editor.draw_tilemap(res)) if res else None
+            return QIcon(editor_utilities.boxed_thumbnail(pix, THUMBNAIL_SIZE))
         return None
 
     def create_new(self):
