@@ -55,6 +55,7 @@ SKILL_HOOKS: Dict[str, HookInfo] = {
     # formula (as exclusive)
     'damage_formula':                       HookInfo(['unit'], ResolvePolicy.UNIQUE),
     'resist_formula':                       HookInfo(['unit'], ResolvePolicy.UNIQUE),
+    'target_resist_formula':                HookInfo(['unit', 'item'], ResolvePolicy.UNIQUE),
     'accuracy_formula':                     HookInfo(['unit'], ResolvePolicy.UNIQUE),
     'avoid_formula':                        HookInfo(['unit'], ResolvePolicy.UNIQUE),
     'crit_accuracy_formula':                HookInfo(['unit'], ResolvePolicy.UNIQUE),
@@ -67,6 +68,7 @@ SKILL_HOOKS: Dict[str, HookInfo] = {
     # formula_overrides (as exclusive)
     'damage_formula_override':              HookInfo(['unit'], ResolvePolicy.UNIQUE),
     'resist_formula_override':              HookInfo(['unit'], ResolvePolicy.UNIQUE),
+    'target_resist_formula_override':       HookInfo(['unit', 'item'], ResolvePolicy.UNIQUE),
     'accuracy_formula_override':            HookInfo(['unit'], ResolvePolicy.UNIQUE),
     'avoid_formula_override':               HookInfo(['unit'], ResolvePolicy.UNIQUE),
     'crit_accuracy_formula_override':       HookInfo(['unit'], ResolvePolicy.UNIQUE),
@@ -121,6 +123,8 @@ SKILL_HOOKS: Dict[str, HookInfo] = {
     'damage_multiplier':                    HookInfo(['unit', 'item', 'target', 'item2', 'mode', 'attack_info', 'base_value'], ResolvePolicy.NUMERIC_MULTIPLY),
     'resist_multiplier':                    HookInfo(['unit', 'item', 'target', 'item2', 'mode', 'attack_info', 'base_value'], ResolvePolicy.NUMERIC_MULTIPLY),
     'crit_multiplier':                      HookInfo(['unit', 'item', 'target', 'item2', 'mode', 'attack_info', 'base_value'], ResolvePolicy.NUMERIC_MULTIPLY),
+    # defense piercing (takes maximum fraction ignored, default 0 if not defined)
+    'ignore_defense':                       HookInfo(['unit', 'item', 'target', 'item2', 'mode', 'attack_info', 'base_value'], ResolvePolicy.MAXIMUM),
     # aesthetic combat (returns last component value, None if not defined)
     'battle_music':                         HookInfo(['playback', 'unit', 'item', 'target', 'item2', 'mode'], ResolvePolicy.UNIQUE),
     # events (runs all components, does not return anything)

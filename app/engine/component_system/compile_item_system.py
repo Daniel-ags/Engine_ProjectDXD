@@ -98,6 +98,8 @@ ITEM_HOOKS: Dict[str, HookInfo] = {
     'dynamic_attack_speed':                            HookInfo(['unit', 'item', 'target', 'item2', 'mode', 'attack_info', 'base_value'], ResolvePolicy.NUMERIC_ACCUM),
     'dynamic_attacks':                                 HookInfo(['unit', 'item', 'target', 'item2', 'mode', 'attack_info', 'base_value'], ResolvePolicy.NUMERIC_ACCUM),
     'dynamic_multiattacks':                            HookInfo(['unit', 'item', 'target', 'item2', 'mode', 'attack_info', 'base_value'], ResolvePolicy.NUMERIC_ACCUM),
+    # defense piercing (takes maximum fraction ignored, default 0 if not defined)
+    'ignore_defense':                                  HookInfo(['unit', 'item', 'target', 'item2', 'mode', 'attack_info', 'base_value'], ResolvePolicy.MAXIMUM),
     # aesthetic components that return a value
     'hover_description':                               HookInfo(['unit', 'item'], ResolvePolicy.UNIQUE),
     'targeting_pennant':                               HookInfo(['unit', 'item'], ResolvePolicy.UNIQUE),

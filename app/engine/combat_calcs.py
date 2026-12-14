@@ -320,28 +320,46 @@ def damage(unit, item=None):
 
     return might
 
-def defense(atk_unit, def_unit, item, item_to_avoid=None):
+def _defense_components(atk_unit, def_unit, item, item_to_avoid=None) -> Tuple[int, int]:
     equation = resolve_defensive_formula(
         def_unit, item, atk_unit, item_to_avoid,
         item_system.resist_formula, skill_system.resist_formula,
         item_system.resist_formula_override, skill_system.resist_formula_override,
-        skill_system.Defaults.resist_formula
+        skill_system.Defaults.resist_formula,
+        atk_low_prio_skill_formula=skill_system.target_resist_formula,
+        atk_high_prio_skill_formula=skill_system.target_resist_formula_override,
     )
-    res = equations.parser.get(equation, def_unit)
+    stat_res = int(equations.parser.get(equation, def_unit))
 
+    bonus_res = 0
     weapon_rank_bonus = get_weapon_rank_bonus(def_unit, item)
     if weapon_rank_bonus:
-        res += int(weapon_rank_bonus.resist)
+        bonus_res += int(weapon_rank_bonus.resist)
 
     support_rank_bonuses, support_allies = get_support_rank_bonus(def_unit)
     for bonus in support_rank_bonuses:
-        res += float(bonus.resist)
-    res = int(res)
+        bonus_res += float(bonus.resist)
+    bonus_res = int(bonus_res)
 
     if item:
-        res += item_system.modify_resist(def_unit, item)
-    res += skill_system.modify_resist(def_unit, item)
-    return res
+        bonus_res += item_system.modify_resist(def_unit, item)
+    bonus_res += skill_system.modify_resist(def_unit, item)
+    return stat_res, bonus_res
+
+def defense(atk_unit, def_unit, item, item_to_avoid=None):
+    stat_res, bonus_res = _defense_components(atk_unit, def_unit, item, item_to_avoid)
+    return stat_res + bonus_res
+
+def _compute_effective_resist(unit, target, item, def_item, mode, attack_info, might) -> int:
+    stat_res, bonus_res = _defense_components(unit, target, def_item, item)
+    skill_pierce = skill_system.ignore_defense(unit, item, target, def_item, mode, attack_info, stat_res)
+    item_pierce = item_system.ignore_defense(unit, item, target, def_item, mode, attack_info, stat_res)
+    pierce = utils.clamp(max(skill_pierce, item_pierce), 0.0, 1.0)
+    if stat_res > 0 and pierce > 0:
+        stat_res -= int(round(stat_res * pierce, 9))
+    resist = stat_res + bonus_res
+    resist += skill_system.dynamic_resist(target, resolve_weapon(target), unit, item, mode, attack_info, might)
+    return resist
 
 def attack_speed(unit, item=None):
     if not item:
@@ -551,8 +569,7 @@ def compute_resist(unit, target, item, def_item, mode, attack_info, crit=False, 
             might -= float(bonus.resist)
     might = int(might)
 
-    resist = defense(unit, target, def_item, item)
-    resist += skill_system.dynamic_resist(target, resolve_weapon(target), unit, item, mode, attack_info, might)
+    resist = _compute_effective_resist(unit, target, item, def_item, mode, attack_info, might)
 
     if assist:
         resist //= 2
@@ -595,8 +612,7 @@ def compute_damage(unit, target, item, def_item, mode, attack_info, crit=False, 
 
     total_might = might
 
-    might -= defense(unit, target, def_item, item)
-    might -= skill_system.dynamic_resist(target, resolve_weapon(target), unit, item, mode, attack_info, might)
+    might -= _compute_effective_resist(unit, target, item, def_item, mode, attack_info, might)
 
     if assist:
         might //= 2
