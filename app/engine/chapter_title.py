@@ -2,7 +2,7 @@ from app.constants import WINWIDTH, WINHEIGHT
 
 from app.engine.sprites import SPRITES
 from app.engine.sound import get_sound_thread
-from app.engine.fonts import FONT
+from app.engine.fonts import get_font
 from app.engine.state import State
 from app.engine import background, image_mods, engine
 
@@ -126,10 +126,10 @@ class ChapterTitleState(State):
         # # Draw ribbon
         if self.state in ('ribbon_fade_in', 'wait', 'ribbon_close', 'sigil_out', 'end'):
             new_ribbon = engine.copy_surface(self.ribbon)
-            chp_font = FONT.get('chapter_title-yellow', FONT.get('chapter-yellow'))
-            name_width = chp_font.width(self.title)
+            title_font = get_font('chapter_title', 'chapter-yellow')
+            name_width = title_font.width(self.title)
             position = (new_ribbon.get_width()//2 - name_width//2, self.ribbon.get_height()//2 - 6)
-            chp_font.blit(self.title, new_ribbon, position)
+            title_font.blit(self.title, new_ribbon, position)
             rect = (0, (self.ribbon.get_height() - self.banner_grow_y)//2, self.ribbon.get_width(), self.banner_grow_y)
             new_ribbon = engine.subsurface(new_ribbon, rect)
             engine.blit_center(surf, new_ribbon)

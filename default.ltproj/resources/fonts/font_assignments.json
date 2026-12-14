@@ -11,13 +11,9 @@
         "font": "small",
         "color": "white"
     },
-    "number": {
-        "font": "number_small2",
-        "color": "white"
-    },
     "chapter": {
         "font": "chapter",
-        "color": "white"
+        "color": "yellow"
     },
     "system_debug": {
         "font": "small",
@@ -41,7 +37,7 @@
     },
     "chapter_title": {
         "font": "chapter",
-        "color": "white"
+        "color": "yellow"
     },
     "ui_choice": {
         "font": "text",
@@ -52,24 +48,28 @@
         "color": "white"
     },
     "ui_save_load": {
-        "font": "text",
-        "color": "white"
+        "font": "chapter",
+        "color": "grey"
     },
     "ui_info": {
         "font": "text",
         "color": "white"
     },
-    "ui_stat_bonus": {
+    "ui_stat_buff": {
         "font": "small",
         "color": "green"
+    },
+    "ui_stat_debuff": {
+        "font": "small",
+        "color": "red"
     },
     "ui_weapon_rank": {
         "font": "rank",
         "color": "blue"
     },
     "ui_help": {
-        "font": "info",
-        "color": "white"
+        "font": "convo",
+        "color": "black"
     },
     "ui_combat": {
         "font": "text",
@@ -77,11 +77,23 @@
     },
     "combat_numbers": {
         "font": "number_small2",
-        "color": "yellow"
+        "color": "white"
     },
-    "combat_multipliers": {
+    "combat_multiplier_2": {
         "font": "small",
         "color": "green"
+    },
+    "combat_multiplier_3": {
+        "font": "small",
+        "color": "yellow"
+    },
+    "combat_multiplier_4": {
+        "font": "small",
+        "color": "red"
+    },
+    "combat_multiplier_5": {
+        "font": "small",
+        "color": "purple"
     },
     "health_bar": {
         "font": "number_small2",
@@ -93,7 +105,7 @@
     },
     "ui_level_up_bonus": {
         "font": "stat",
-        "color": "yellow"
+        "color": "white"
     },
     "ui_promo": {
         "font": "text",

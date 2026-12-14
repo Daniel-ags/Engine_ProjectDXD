@@ -304,6 +304,12 @@ class DBChecker():
         for tileset in self.resources.tilesets:
             for terrain_nid in sorted(set(tileset.terrain_grid.values()) - set(self.db.terrain.keys())):
                 warn(ResourceType.TILESETS, tileset.nid, 'terrain_grid', DType.TERRAIN, terrain_nid)
+        for role, assignment in self.resources.fonts.ui_assignments.items():
+            font_nid = assignment.get('font') if isinstance(assignment, dict) else (
+                assignment[0] if isinstance(assignment, (list, tuple)) and assignment else assignment
+            )
+            if font_nid and font_nid not in self.resources.fonts:
+                warn(ResourceType.FONTS, role, 'ui_assignments', ResourceType.FONTS, font_nid)
         return res
 
     def _val_or_err(self, nids: List[NID] | NID, dtype: LTType, parent_error: ltdb.Error, optional=True) -> List[ltdb.Error]:

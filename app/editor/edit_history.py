@@ -44,6 +44,7 @@ from app.data.database.constants import Constant
 from app.data.database.database import DB
 from app.data.database.mcost import McostGrid
 from app.data.database.teams import TeamCatalog
+from app.data.resources.fonts import FontCatalog
 from app.data.resources.resource_prefab import WithResources
 from app.data.resources.resources import RESOURCES, Resources
 from app.data.resources.tiles import TileMapPrefab
@@ -155,6 +156,15 @@ class CatalogState:
             extras.append(('categories', {nid: list(path) for nid, path in data.categories.items()}))
         if isinstance(data, TeamCatalog):
             extras.append(('alliance_pairs', frozenset(data.alliance_pairs)))
+        if isinstance(data, FontCatalog):
+            extras.append(('ui_assignments', {
+                k: dict(v) if isinstance(v, dict) else v
+                for k, v in data.ui_assignments.items()
+            }))
+            extras.append(('palette_profiles', {
+                pk: {pn: list(cols) for pn, cols in pd.items()}
+                for pk, pd in data.palette_profiles.items()
+            }))
         return cls(tuple(data), tuple(extras))
 
     def same_as(self, other: CatalogState) -> bool:
@@ -173,6 +183,18 @@ class CatalogState:
                 data.categories.update({nid: list(path) for nid, path in value.items()})
             elif name == 'alliance_pairs':
                 data.alliance_pairs = set(value)
+            elif name == 'ui_assignments':
+                data.ui_assignments.clear()
+                data.ui_assignments.update({
+                    k: dict(v) if isinstance(v, dict) else v
+                    for k, v in value.items()
+                })
+            elif name == 'palette_profiles':
+                data.palette_profiles.clear()
+                data.palette_profiles.update({
+                    pk: {pn: list(cols) for pn, cols in pd.items()}
+                    for pk, pd in value.items()
+                })
 
 
 @dataclass(eq=False)
@@ -523,6 +545,7 @@ class EditHistory:
         changed: Dict[int, Tuple[Data, Any]] = {}  # id(record) -> (catalog, record), in order
         added, removed = set(), set()
         reordered: List[Data] = []
+        extras_changed: List[Data] = []
         grid = False
         for delta in change_set.deltas:
             if isinstance(delta, CatalogChange):
@@ -533,7 +556,10 @@ class EditHistory:
                         (removed if id(member) in before else added).add(id(member))
                         changed.setdefault(id(member), (delta.catalog, member))
                 if before == after:
-                    reordered.append(delta.catalog)
+                    if any(a is not b for a, b in zip(delta.before.members, delta.after.members)):
+                        reordered.append(delta.catalog)
+                    else:
+                        extras_changed.append(delta.catalog)
             elif isinstance(delta, GridChange):
                 grid = True
             else:
@@ -551,6 +577,8 @@ class EditHistory:
                 return 'edit to movement costs'
             if reordered:
                 return 'reordering %s' % self.catalog_name(reordered[0])
+            if extras_changed:
+                return 'edit to %s' % self.catalog_name(extras_changed[0])
             return 'edit'
         if added.issuperset(changed):
             verb = 'adding'

@@ -6,6 +6,7 @@ from app.constants import WINHEIGHT, WINWIDTH
 from app.data.database.database import DB
 from app.engine import (base_surf, engine, icons, item_funcs,
                         item_system, skill_system, text_funcs)
+from app.engine.fonts import FONT
 from app.engine.game_state import game
 from app.engine.graphics.text.text_renderer import (fix_tags, font_height, render_text,
                                                     text_width)
@@ -39,12 +40,38 @@ class DeferredHelpDialog():
 
 class HelpDialog():
     font: NID = 'convo'
+    text_font: NID = 'text'
+
+    def _init_help_fonts(self):
+        style = game.speak_styles.get('__default_help')
+        if style and style.font_type and style.font_type != 'convo' and style.font_type in FONT:
+            self.font = style.font_type
+            style_bmp = FONT[style.font_type]
+            if style_bmp.font_info and style_bmp.font_info.nid != 'convo':
+                self.text_font = style.font_type
+        elif 'ui_help' in FONT:
+            self.font = 'ui_help'
+            help_bmp = FONT['ui_help']
+            if help_bmp.font_info and help_bmp.font_info.nid != 'convo':
+                self.text_font = 'ui_help'
+
+    def _resolve_help_style(self, style) -> Tuple[NID, Optional[NID]]:
+        font_type = style.font_type if (style and style.font_type and style.font_type != 'convo') else self.font
+        if style and style.font_color is not None:
+            font_color = style.font_color
+        elif font_type in FONT:
+            font_color = FONT[font_type].default_color
+        else:
+            font_color = None
+        return font_type, font_color
 
     def __init__(self, desc: str = '', name: str = ''):
         self.name = name
         self.last_time = self.start_time = 0
         self.transition_in = False
         self.transition_out = 0
+
+        self._init_help_fonts()
 
         desc = text_funcs.translate(desc)
         num_lines, self.greatest_line_len = self.measure_dialog(desc)
@@ -61,9 +88,13 @@ class HelpDialog():
     def create_dialog(self, desc):
         from app.engine import dialog
         desc = desc.replace('\n', '{br}')
+        style = game.speak_styles.get('__default_help')
+        font_type, font_color = self._resolve_help_style(style)
         self.dlg = \
-            dialog.Dialog.from_style(game.speak_styles.get('__default_help'), desc,
-                                     width=self.greatest_line_len + 16)
+            dialog.Dialog.from_style(style, desc,
+                                     width=self.greatest_line_len + 16,
+                                     font_type=font_type,
+                                     font_color=font_color)
         self.dlg.position = (0, (16 if self.name else 0))
 
     def get_width(self):
@@ -82,8 +113,11 @@ class HelpDialog():
         per-character font metrics, so inline font tags like <nconvo> are
         measured with their true widths.'''
         from app.engine import dialog
+        style = game.speak_styles.get('__default_help')
+        font_type, font_color = self._resolve_help_style(style)
         d = dialog.Dialog.from_style(
-            game.speak_styles.get('__default_help'), styled, width=width)
+            style, styled, width=width,
+            font_type=font_type, font_color=font_color)
         d.warp_speed()
         if not d.text_indices:
             return 0, 8
@@ -208,7 +242,9 @@ class HelpDialog():
 
         help_surf = engine.copy_surface(self.help_surf)
         if self.name:
-            render_text(help_surf, [self.font], [self.name], [game.speak_styles.get('__default_help').font_color], (8, 8))
+            style = game.speak_styles.get('__default_help')
+            font_type, font_color = self._resolve_help_style(style)
+            render_text(help_surf, [font_type], [self.name], [font_color], (8, 8))
 
         self.dlg.update()
         self.dlg.draw(help_surf)
@@ -222,6 +258,8 @@ class StatDialog(HelpDialog):
         self.last_time = self.start_time = 0
         self.transition_in = False
         self.transition_out = 0
+
+        self._init_help_fonts()
 
         desc = text_funcs.translate(desc)
         self.plain_desc = desc
@@ -240,25 +278,37 @@ class StatDialog(HelpDialog):
         desc = desc.replace('\n', '{br}')
 
         bonuses = sorted(self.bonuses.items(), key=lambda x: x[0] != 'Base Value')
-        color = game.speak_styles.get('__default_help').font_color
+        style = game.speak_styles.get('__default_help')
+        font_type, color = self._resolve_help_style(style)
+
+        def wrap_styled(f_nid: NID, c_name: Optional[NID], txt: str) -> str:
+            bmp = FONT.get(f_nid)
+            if c_name and bmp and bmp.font_info and c_name in bmp.font_info.palettes:
+                return '<%s><%s>%s</></>' % (f_nid, c_name, txt)
+            return '<%s>%s</>' % (f_nid, txt)
+
+        style_color = style.font_color if style else None
+        base_val_color = style_color if style_color is not None else (color if self.text_font == font_type else None)
         for idx, (bonus, val) in enumerate(bonuses):
             if idx == 0:
                 width = text_width(self.text_font, str(val))
-                desc += '{br}<%s><%s>%s</></>' % (self.text_font, color, str(val))
+                desc += '{br}' + wrap_styled(self.text_font, base_val_color, str(val))
             elif val > 0:
                 width = text_width(self.text_font, '+' + str(val))
-                desc += '{br}<%s><green>%s</></>' % (self.text_font, '+' + str(val))
+                desc += '{br}' + wrap_styled(self.text_font, 'green', '+' + str(val))
             elif val < 0:
                 width = text_width(self.text_font, str(val))
-                desc += '{br}<%s><red>%s</></>' % (self.text_font, str(val))
+                desc += '{br}' + wrap_styled(self.text_font, 'red', str(val))
             else:
-                width = text_width(self.font, str(val))
-                desc += '{br}<%s><%s>%s</></>' % (self.font, color, str(val))
-            desc += '{max_speed}' + ('﹘' * (24 - width)) + '{starting_speed}<%s><%s>%s</></>' % (self.font, color, bonus)
+                width = text_width(font_type, str(val))
+                desc += '{br}' + wrap_styled(font_type, color, str(val))
+            desc += '{max_speed}' + ('﹘' * (24 - width)) + '{starting_speed}' + wrap_styled(font_type, color, bonus)
 
         self.dlg = \
-            dialog.Dialog.from_style(game.speak_styles.get('__default_help'), desc,
-                                     width=160)
+            dialog.Dialog.from_style(style, desc,
+                                     width=160,
+                                     font_type=font_type,
+                                     font_color=color)
         self.dlg.position = (0, 0)
 
     def draw(self, surf, pos, right=False):
@@ -288,6 +338,8 @@ class ItemHelpDialog(HelpDialog):
         self.last_time = self.start_time = 0
         self.transition_in = False
         self.transition_out = 0
+
+        self._init_help_fonts()
             
         self.item = item
         self.unit = self._resolve_unit(self.item, unit_override)
@@ -359,9 +411,13 @@ class ItemHelpDialog(HelpDialog):
         if desc:
             from app.engine import dialog
             desc = desc.replace('\n', '{br}')
+            style = game.speak_styles.get('__default_help')
+            font_type, font_color = self._resolve_help_style(style)
             dlg: dialog.Dialog = \
-                dialog.Dialog.from_style(game.speak_styles.get('__default_help'), desc,
-                                         width=ITEM_HELP_WIDTH)
+                dialog.Dialog.from_style(style, desc,
+                                         width=ITEM_HELP_WIDTH,
+                                         font_type=font_type,
+                                         font_color=font_color)
             y_height = 32 if self.num_present > 3 else 16
             dlg.position = (0, y_height + self.v_offset)
         else:
@@ -393,13 +449,15 @@ class ItemHelpDialog(HelpDialog):
         self.last_time = time
 
         help_surf = engine.copy_surface(self.help_surf)
+        assigned_help_color = FONT[self.font].default_color if self.font in FONT else None
+        name_color = assigned_help_color if (assigned_help_color and assigned_help_color != 'black') else 'blue'
         weapon_type = item_system.weapon_type(self.unit, self.item)
         if weapon_type:
             icons.draw_weapon(help_surf, weapon_type, (8, 8 + self.v_offset))
         render_text(help_surf, [self.text_font], [str(self.vals[0])], ['blue'], (50, 8 + self.v_offset), HAlignment.RIGHT)
 
         if self.name_override is not None:
-            render_text(help_surf, ['text'], [self.name_override], ['blue'], (8, 6))
+            render_text(help_surf, [self.text_font], [self.name_override], [name_color], (8, 6))
             
         name_positions = [(56, 8), (106, 8), (8, 24), (56, 24), (106, 24)]
         name_positions.reverse()
@@ -422,6 +480,8 @@ class ItemHelpDialog(HelpDialog):
 
 class SkillHelpDialog(HelpDialog):
     def __init__(self, skill: SkillObject, first: bool = True, unit_override: Optional[UnitObject] = None):
+        self._init_help_fonts()
+
         # old behavior where the charge is just shown next to the name
         self.name = skill.name + self._get_charge_str(skill)
         self.last_time = self.start_time = 0

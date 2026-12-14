@@ -4,6 +4,7 @@ from typing import List, Optional, Tuple
 
 from app.constants import WINWIDTH, WINHEIGHT
 from app.engine import engine
+from app.engine.fonts import FONT
 from app.engine.text_funcs import line_wrap
 from app.engine.graphics.text.text_renderer import render_text
 
@@ -39,8 +40,9 @@ class DialogLogEntry:
             render_text(surf, [self.FONT], [self.name], ['yellow'], (x + self.CHIBI_SIZE, y))
 
         # Draw text
+        text_color = FONT[self.FONT].default_color if self.FONT in FONT else 'white'
         for idx, line in enumerate(self.text_lines):
-            render_text(surf, [self.FONT], [line], ['white'], (x + self.CHIBI_SIZE, y + self.FONT_HEIGHT + (idx * self.FONT_HEIGHT)))
+            render_text(surf, [self.FONT], [line], [text_color], (x + self.CHIBI_SIZE, y + self.FONT_HEIGHT + (idx * self.FONT_HEIGHT)))
 
         # Draw chibi
         if self.chibi:

@@ -1,32 +1,30 @@
+import logging
 import os
 from typing import Optional
 
+import pygame
+
 from PyQt5.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QGroupBox,
-    QLabel, QPushButton, QScrollArea, QGridLayout, QLineEdit, QMessageBox,
-    QSplitter, QListWidget, QListWidgetItem
+    QWidget, QVBoxLayout, QHBoxLayout,
+    QLabel, QPushButton, QScrollArea, QGridLayout, QLineEdit,
+    QSplitter, QListWidget, QListWidgetItem, QTabWidget
 )
 from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QIcon, QImage, QPixmap
+from PyQt5.QtGui import QImage, QPixmap
 
 from app.data.database.database import DB
 from app.data.resources.resources import RESOURCES
 from app.data.resources.fonts import (
-    Font, FontCatalog, DEFAULT_FONT_ASSIGNMENTS, DEFAULT_COLOR_ASSIGNMENTS,
-    get_default_font_for_role, get_default_color_for_role
+    DEFAULT_FONT_ASSIGNMENTS, get_default_font_for_role, get_default_color_for_role
 )
-from app.data.resources.resource_types import ResourceType as RType
-from app.editor import reference_dialogs
-from app.editor.data_editor import SingleResourceEditor, NewMultiResourceEditor
-from app.editor.new_editor_tab import NewEditorTab
+from app.editor.base_database_gui import DatabaseTab
+from app.editor.data_editor import SingleResourceEditor
 from app.editor.edit_history import HISTORY
 from app.editor.font_editor import font_model, font_properties
-from app.editor.font_editor.palette_tab import FontPaletteDatabase, PaletteEditorWidget
+from app.editor.font_editor.palette_tab import PaletteEditorWidget
 from app.engine.bmpfont import BmpFont
 from app.engine import engine
-from app.engine.fonts import load_fonts
 from app.extensions.custom_gui import ComboBox
-from app.utilities.typing import NID
 
 
 FONT_ROLE_CATEGORIES = [
@@ -66,25 +64,22 @@ def get_ui_font_roles(db=None) -> list[tuple[str, str, str, str]]:
 
         # 4. Unit Info & Stats
         ('ui_info', "Status & Profile Screen", "STR 14   MAG 8   SKL 16   SPD 15", 'status'),
-        ('ui_stat_bonus', "Stat Modifiers (Fallback)", "+3 SPD   -2 DEF   +5 HIT", 'status'),
         ('ui_stat_buff', "Stat Buffs & Bonuses (+)", "+3 SPD   +5 HIT   +2 ATK", 'status'),
         ('ui_stat_debuff', "Stat Debuffs & Penalties (-)", "-2 DEF   -4 ATK   -3 AVO", 'status'),
+        ('ui_weapon_rank', "Weapon Mastery Ranks (Default)", "S   A   B   C   D   E", 'status'),
     ]
 
     # Dynamic discovery of Weapon Ranks
     target_db = db or DB
-    weapon_ranks = getattr(target_db, 'weapon_ranks', []) if target_db else []
-    if weapon_ranks:
-        for wr in weapon_ranks:
-            rank_name = wr.nid or wr.rank
-            roles.append((
-                f'weapon_rank_{rank_name}',
-                f"Weapon Rank ({rank_name})",
-                f"Rank {rank_name}",
-                'status'
-            ))
-    else:
-        roles.append(('ui_weapon_rank', "Weapon Mastery Ranks", "S   A   B   C   D   E", 'status'))
+    weapon_ranks = target_db.weapon_ranks if target_db else []
+    for wr in weapon_ranks:
+        rank_name = wr.nid or wr.rank
+        roles.append((
+            f'weapon_rank_{rank_name}',
+            f"Weapon Rank ({rank_name})",
+            f"Rank {rank_name}",
+            'status'
+        ))
 
     roles.extend([
         ('ui_help', "Tooltips & Help Boxes", "Effective against cavalry and armored units.", 'status'),
@@ -112,14 +107,13 @@ def get_ui_font_roles(db=None) -> list[tuple[str, str, str, str]]:
     ])
     return roles
 
-UI_FONT_ROLES = get_ui_font_roles()
-
 
 class FontAssignmentsWidget(QWidget):
     """Font Editor tab: allows you to choose which font and palette each part of the game uses."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.window = parent
         self._combos: dict[str, ComboBox] = {}
         self._color_combos: dict[str, ComboBox] = {}
         self._previews: dict[str, QLabel] = {}
@@ -188,22 +182,19 @@ class FontAssignmentsWidget(QWidget):
         self._grid.setColumnStretch(3, 1)
         self._scroll_container.setLayout(self._grid)
 
-        self._populate_grid()
-
         scroll.setWidget(self._scroll_container)
         right_layout.addWidget(scroll, 1)
 
         self.splitter.addWidget(self.right_frame)
         self.splitter.setSizes([180, 560])
 
-        self.refresh_fonts()
-
     def _populate_grid(self):
         # Clear previous widgets if rebuilding
-        for i in reversed(range(self._grid.count())):
-            item = self._grid.itemAt(i)
+        while self._grid.count():
+            item = self._grid.takeAt(0)
             w = item.widget() if item else None
             if w:
+                w.setParent(None)
                 w.deleteLater()
         self._combos.clear()
         self._color_combos.clear()
@@ -232,12 +223,12 @@ class FontAssignmentsWidget(QWidget):
 
             font_combo = ComboBox()
             font_combo.setFixedWidth(130)
-            font_combo.currentTextChanged.connect(lambda val, rk=role_key: self._on_font_changed(rk, val))
+            font_combo.activated[str].connect(lambda val, rk=role_key: self._on_font_changed(rk, val))
             self._combos[role_key] = font_combo
 
             color_combo = ComboBox()
             color_combo.setFixedWidth(130)
-            color_combo.currentTextChanged.connect(lambda val, rk=role_key: self._on_color_changed(rk, val))
+            color_combo.activated[str].connect(lambda val, rk=role_key: self._on_color_changed(rk, val))
             self._color_combos[role_key] = color_combo
 
             preview_lbl = QLabel()
@@ -295,14 +286,9 @@ class FontAssignmentsWidget(QWidget):
         expected_role_keys = {rk for rk, _, _, _ in expected_roles}
         if current_role_keys != expected_role_keys:
             self._populate_grid()
+            self._update_visibility()
 
         font_nids = [f.nid for f in RESOURCES.fonts]
-        if not hasattr(RESOURCES.fonts, 'ui_assignments'):
-            RESOURCES.fonts.ui_assignments = {
-                k: {'font': v, 'color': DEFAULT_COLOR_ASSIGNMENTS.get(k, 'white')}
-                for k, v in DEFAULT_FONT_ASSIGNMENTS.items()
-            }
-
         assignments = RESOURCES.fonts.ui_assignments
 
         for role_key in self._combos:
@@ -352,7 +338,6 @@ class FontAssignmentsWidget(QWidget):
                 color_combo.setCurrentIndex(c_idx)
             color_combo.blockSignals(False)
 
-            assignments[role_key] = {'font': assigned_font, 'color': assigned_color}
             self._update_role_preview(role_key, assigned_font, assigned_color)
 
     def _on_font_changed(self, role_key: str, font_nid: str):
@@ -384,13 +369,8 @@ class FontAssignmentsWidget(QWidget):
             chosen_color = 'white'
 
         RESOURCES.fonts.ui_assignments[role_key] = {'font': font_nid, 'color': chosen_color}
-        if hasattr(RESOURCES.fonts, 'save_assignments'):
-            RESOURCES.fonts.save_assignments()
+        HISTORY.commit(f"Assign font for '{role_key}'", origin=self.window)
         self._update_role_preview(role_key, font_nid, chosen_color)
-        try:
-            load_fonts(headless=True)
-        except Exception:
-            pass
 
     def _on_color_changed(self, role_key: str, color_name: str):
         if not color_name:
@@ -399,22 +379,25 @@ class FontAssignmentsWidget(QWidget):
         current_font = font_combo.currentText() if font_combo else 'text'
 
         RESOURCES.fonts.ui_assignments[role_key] = {'font': current_font, 'color': color_name}
-        if hasattr(RESOURCES.fonts, 'save_assignments'):
-            RESOURCES.fonts.save_assignments()
+        HISTORY.commit(f"Assign color for '{role_key}'", origin=self.window)
         self._update_role_preview(role_key, current_font, color_name)
-        try:
-            load_fonts(headless=True)
-        except Exception:
-            pass
+
+    def _resolve_default_assignment(self, role_key: str, font_nids: list[str]) -> tuple[str, str]:
+        default_font = get_default_font_for_role(role_key)
+        default_color = get_default_color_for_role(role_key)
+        if default_font not in font_nids and font_nids:
+            default_font = 'text' if 'text' in font_nids else font_nids[0]
+        font_prefab = RESOURCES.fonts.get(default_font)
+        palettes = list(font_prefab.palettes.keys()) if font_prefab and font_prefab.palettes else ['white']
+        if default_color not in palettes:
+            default_color = font_prefab.default_color if font_prefab and font_prefab.default_color in palettes else palettes[0]
+        return default_font, default_color
 
     def _reset_category(self, cat_key: str):
         roles_in_cat = [rk for rk, _, _, ck in get_ui_font_roles() if ck == cat_key]
         font_nids = [f.nid for f in RESOURCES.fonts]
         for role_key in roles_in_cat:
-            default_font = get_default_font_for_role(role_key)
-            default_color = get_default_color_for_role(role_key)
-            if default_font not in font_nids and font_nids:
-                default_font = 'text' if 'text' in font_nids else font_nids[0]
+            default_font, default_color = self._resolve_default_assignment(role_key, font_nids)
 
             font_combo = self._combos.get(role_key)
             if font_combo:
@@ -433,8 +416,6 @@ class FontAssignmentsWidget(QWidget):
                 color_combo.clear()
                 for p in palettes:
                     color_combo.addItem(p)
-                if default_color not in palettes:
-                    default_color = font_prefab.default_color if font_prefab and font_prefab.default_color in palettes else palettes[0]
                 idx = color_combo.findText(default_color)
                 if idx >= 0:
                     color_combo.setCurrentIndex(idx)
@@ -443,28 +424,22 @@ class FontAssignmentsWidget(QWidget):
             RESOURCES.fonts.ui_assignments[role_key] = {'font': default_font, 'color': default_color}
             self._update_role_preview(role_key, default_font, default_color)
 
-        if hasattr(RESOURCES.fonts, 'save_assignments'):
-            RESOURCES.fonts.save_assignments()
-        try:
-            load_fonts(headless=True)
-        except Exception:
-            pass
+        HISTORY.commit(f"Reset '{cat_key}' font assignments", origin=self.window)
 
     def _reset_defaults(self):
+        font_nids = [f.nid for f in RESOURCES.fonts]
         new_assignments = {}
+        all_role_keys = list(DEFAULT_FONT_ASSIGNMENTS.keys())
         for rk, _, _, _ in get_ui_font_roles():
-            new_assignments[rk] = {
-                'font': get_default_font_for_role(rk),
-                'color': get_default_color_for_role(rk)
-            }
-        RESOURCES.fonts.ui_assignments = new_assignments
-        if hasattr(RESOURCES.fonts, 'save_assignments'):
-            RESOURCES.fonts.save_assignments()
+            if rk not in all_role_keys:
+                all_role_keys.append(rk)
+        for rk in all_role_keys:
+            default_font, default_color = self._resolve_default_assignment(rk, font_nids)
+            new_assignments[rk] = {'font': default_font, 'color': default_color}
+        RESOURCES.fonts.ui_assignments.clear()
+        RESOURCES.fonts.ui_assignments.update(new_assignments)
+        HISTORY.commit("Reset all font assignments", origin=self.window)
         self.refresh_fonts()
-        try:
-            load_fonts(headless=True)
-        except Exception:
-            pass
 
     def _get_bmp(self, font_nid: str):
         if font_nid not in self._bmp_cache:
@@ -472,7 +447,8 @@ class FontAssignmentsWidget(QWidget):
             if font_prefab and font_prefab.image_path() and os.path.exists(font_prefab.image_path()):
                 try:
                     self._bmp_cache[font_nid] = BmpFont(font_prefab, headless=True)
-                except Exception:
+                except (KeyError, ValueError, OSError, pygame.error) as e:
+                    logging.warning("Could not build preview font for %s: %s", font_nid, e)
                     self._bmp_cache[font_nid] = None
             else:
                 self._bmp_cache[font_nid] = None
@@ -488,7 +464,6 @@ class FontAssignmentsWidget(QWidget):
             lbl.setText(f"({font_nid} preview unavailable)")
             return
         try:
-            import pygame
             w = max(bmp.width(sample_text), 1) + 8
             h = bmp.height + 4
             surf = pygame.Surface((w, h), pygame.SRCALPHA, 32)
@@ -498,113 +473,65 @@ class FontAssignmentsWidget(QWidget):
             pix = QPixmap.fromImage(img)
             scaled = pix.scaled(w * 2, h * 2, Qt.KeepAspectRatio, Qt.FastTransformation)
             lbl.setPixmap(scaled)
-        except Exception as e:
+        except (KeyError, ValueError, OSError, pygame.error) as e:
+            logging.warning("Preview error for %s: %s", role_key, e)
             lbl.setText(f"Preview error: {e}")
 
-    @classmethod
-    def create(cls, parent=None, db=None, res=None):
-        return cls(parent)
+
+class FontDatabase(DatabaseTab):
+    def __init__(self, data, title, right_frame, deletion_criteria, collection_model, parent=None):
+        self.tab_widget: Optional[QTabWidget] = None
+        self.palette_tab: Optional[PaletteEditorWidget] = None
+        self.assignments_tab: Optional[FontAssignmentsWidget] = None
+        super().__init__(data, title, right_frame, deletion_criteria, collection_model, parent)
+        self.setWindowTitle("Fonts")
+
+        self.layout.removeWidget(self.splitter)
+        self.tab_widget = QTabWidget(self)
+        self.palette_tab = PaletteEditorWidget(self)
+        self.assignments_tab = FontAssignmentsWidget(self)
+
+        self.tab_widget.addTab(self.splitter, "Fonts")
+        self.tab_widget.addTab(self.palette_tab, "Global Palettes")
+        self.tab_widget.addTab(self.assignments_tab, "UI Font Assignments")
+        self.layout.addWidget(self.tab_widget)
+
+        self.tab_widget.currentChanged.connect(self._on_tab_changed)
+
+    def _on_tab_changed(self, index: int):
+        HISTORY.commit(origin=self)
+        if index == 0:
+            super().reset()
+        elif index == 1 and self.palette_tab is not None:
+            self.palette_tab.reset()
+        elif index == 2 and self.assignments_tab is not None:
+            self.assignments_tab.refresh_fonts()
 
     def windowTitle(self) -> str:
-        return "UI Assignments"
+        return "Fonts"
 
     def reset(self):
-        self.refresh_fonts()
+        super().reset()
+        if self.tab_widget is None:
+            return
+        idx = self.tab_widget.currentIndex()
+        if idx == 1 and self.palette_tab is not None:
+            self.palette_tab.reset()
+        elif idx == 2 and self.assignments_tab is not None:
+            self.assignments_tab.refresh_fonts()
 
-
-FontAssignmentDatabase = FontAssignmentsWidget
-
-
-class NewFontDatabase(NewEditorTab):
-    catalog_type = FontCatalog
-    properties_type = font_properties.FontProperties
-    allow_rename = True
-    allow_duplicate = True
-    icon_size = 32
-
-    def __init__(self, parent=None, database=None, resources=None, *args, **kwargs):
-        super().__init__(parent, database or DB, resources or RESOURCES)
-        self.setWindowTitle("Fonts")
-        self._setup_legacy_compat()
-
-    def _setup_legacy_compat(self):
-        def _set_current_row(row: int):
-            keys = list(self.data.keys())
-            if 0 <= row < len(keys):
-                nid = keys[row]
-                self.tree_list.select_item(nid)
-                self.on_select(nid)
-
-        self.left_frame.set_current_row = _set_current_row
-
-        parent_tab = self
-
-        class _ModelProxy:
-            @staticmethod
-            def create_new():
-                new_font = font_model.create_new_font(parent_tab)
-                if new_font:
-                    parent_tab.reset()
-                    parent_tab.tree_list.select_item(new_font.nid)
-                    parent_tab.on_select(new_font.nid)
-                return new_font
-
-        self.left_frame.model = _ModelProxy()
-
-    @property
-    def data(self):
-        return self._res.fonts if self._res else RESOURCES.fonts
-
-    def get_icon(self, font_nid: NID) -> Optional[QIcon]:
-        if not self.data.get(font_nid):
-            return None
-        font = self.data.get(font_nid)
-        pix = font_model.get_font_preview_pixmap(font)
-        if pix:
-            return QIcon(pix)
-        return None
-
-    def create_new(self, nid=None):
-        new_font = font_model.create_new_font(self)
-        if new_font:
-            return [new_font.nid]
-        return False
-
-    def duplicate(self, old_nid: NID, nid: NID):
-        if self.data.get(nid):
-            QMessageBox.warning(self, 'Warning', 'ID %s already in use' % nid)
-            return False
-        old_font = self.data.get(old_nid)
-        if not old_font:
-            return False
-        new_font = Font.restore(old_font.save())
-        new_font.nid = nid
-        self.data.append(new_font)
-        return True
-
-    def _on_nid_changed(self, old_nid: NID, new_nid: NID):
-        HISTORY.rewrite(RType.FONTS, old_nid, new_nid)
-
-    def _on_delete(self, nid: NID) -> bool:
-        return reference_dialogs.check_delete(RType.FONTS, nid, 'Font', self)
+    @classmethod
+    def create(cls, parent=None):
+        data = RESOURCES.fonts
+        title = 'Font'
+        right_frame = font_properties.FontProperties
+        collection_model = font_model.FontModel
+        dialog = cls(data, title, right_frame, (None, lambda *_: False, None), collection_model, parent)
+        return dialog
 
     @classmethod
     def edit(cls, parent=None):
-        return get_full_editor(parent)
-
-
-FontDatabase = NewFontDatabase
-
-
-def get_full_editor(parent=None) -> NewMultiResourceEditor:
-    editor = NewMultiResourceEditor(
-        (NewFontDatabase, FontPaletteDatabase, FontAssignmentDatabase),
-        ('fonts',),
-        parent
-    )
-    editor.setWindowTitle("Font Editor")
-    editor.resize(760, 520)
-    return editor
+        return SingleResourceEditor(FontDatabase, ['fonts'], parent)
 
 
 # Testing
@@ -615,6 +542,6 @@ if __name__ == '__main__':
     app = QApplication(sys.argv)
     from app.data.serialization.versions import CURRENT_SERIALIZATION_VERSION
     RESOURCES.load('default.ltproj', CURRENT_SERIALIZATION_VERSION)
-    window = get_full_editor()
+    window = SingleResourceEditor(FontDatabase, ['fonts'])
     window.show()
     app.exec_()

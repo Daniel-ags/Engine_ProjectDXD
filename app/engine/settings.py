@@ -4,7 +4,7 @@ from app.constants import WINWIDTH, WINHEIGHT
 
 from app.engine import config as cf
 from app.engine.sprites import SPRITES
-from app.engine.fonts import FONT
+from app.engine.fonts import get_font
 from app.engine.sound import get_sound_thread
 from app.engine.input_manager import get_input_manager
 from app.engine.state import State
@@ -107,9 +107,10 @@ class SettingsMenuState(State):
         self.confirm_menu.set_horizontal(True)
         header = text_funcs.translate('Reset controls to defaults?')
         width = sum(option.width() + 8 for option in self.confirm_menu.options) + 16
-        header_width = FONT['text'].width(header) + 8
+        header_font = get_font('ui_choice', 'text')
+        header_width = header_font.width(header) + 8
         self.confirm_bg = base_surf.create_base_surf(max(width, header_width), 40)
-        FONT['text'].blit(header, self.confirm_bg, (self.confirm_bg.get_width()//2 - header_width//2 + 4, 4))
+        header_font.blit(header, self.confirm_bg, (self.confirm_bg.get_width()//2 - header_width//2 + 4, 4))
 
         game.state.change('transition_in')
         return 'repeat'
@@ -331,7 +332,7 @@ class SettingsMenuState(State):
             surf.blit(bg, (x, y))
             center = self.get_tab_center(tab)
             name = text_funcs.translate(tab_names[tab])
-            font = FONT['text-yellow'] if tab == self.tab else FONT['text-grey']
+            font = get_font('ui_choice-yellow', 'text-yellow') if tab == self.tab else get_font('ui_choice-grey', 'text-grey')
             font.blit_center(name, surf, (center, 8))
             if tab == self.tab and self.state == 'top_menu':
                 self.top_cursor.draw(surf, center - font.width(name)//2 - 5, 8)
@@ -341,7 +342,7 @@ class SettingsMenuState(State):
         surf.blit(base_surf.create_base_surf(width, height, 'menu_bg_green'), (x, y))
         text = text_funcs.translate('Reset to Defaults')
         focused = self.state in ('reset_button', 'reset_confirm')
-        font = FONT['text-yellow'] if focused else FONT['text']
+        font = get_font('ui_choice-yellow', 'text-yellow') if focused else get_font('ui_choice', 'text')
         font.blit_center(text, surf, (x + width//2, y + 4))
         if focused:
             self.reset_cursor.draw(surf, x + width//2 - font.width(text)//2 - 5, y + 4)
@@ -372,7 +373,7 @@ class SettingsMenuState(State):
         else:
             text = 'Change controller bindings.'
         text = text_funcs.translate(text)
-        FONT['text'].blit_center(text, surf, (WINWIDTH//2, WINHEIGHT - height))
+        get_font('ui_choice', 'text').blit_center(text, surf, (WINWIDTH//2, WINHEIGHT - height))
 
     def draw(self, surf):
         if self.bg:

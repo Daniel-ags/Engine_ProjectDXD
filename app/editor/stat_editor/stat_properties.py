@@ -2,8 +2,8 @@ from PyQt5.QtWidgets import QWidget, QLineEdit, QMessageBox, QVBoxLayout, \
     QSpinBox, QCheckBox
 from PyQt5.QtCore import Qt
 
-from app.data.database.database import DB
 from app.data.database.database_types import DatabaseType as DType
+from app.data.resources.fonts import DEFAULT_FONT_ASSIGNMENTS
 from app.data.resources.resources import RESOURCES
 from app.editor.edit_history import HISTORY
 
@@ -58,11 +58,10 @@ class StatTypeProperties(QWidget):
         self.colored_stat_box.setToolTip(_("Enable custom individual font palette color for this stat"))
         name_section.addWidget(self.colored_stat_box)
 
-        # Stat Color: Palettes from 'text' font
+        # Stat Color: Palettes from the font assigned to stats ('ui_info')
         self.stat_color_box = PropertyBox(_("Stat Color"), ComboBox, self)
-        self.populate_stat_color_box()
-        self.stat_color_box.setToolTip(_("Font palette color from 'text' used when Colored Stat is enabled"))
-        self.stat_color_box.edit.currentTextChanged.connect(self.stat_color_changed)
+        self.refresh_font_colors()
+        self.stat_color_box.edit.activated[str].connect(self.stat_color_changed)
         name_section.addWidget(self.stat_color_box)
         
         self.hidden_stat_box = PropertyCheckBox(_("Hidden Stat"), QCheckBox, self)
@@ -73,26 +72,56 @@ class StatTypeProperties(QWidget):
         self.setLayout(name_section)
         name_section.setAlignment(Qt.AlignTop)
 
+    def _resolve_stat_font_nid(self) -> str:
+        assignments = RESOURCES.fonts.ui_assignments or {}
+        val = assignments.get('ui_info')
+        if val is None:
+            val = assignments.get('text')
+        if isinstance(val, dict):
+            target_nid = val.get('font')
+        elif isinstance(val, (list, tuple)) and val:
+            target_nid = val[0]
+        elif isinstance(val, str):
+            target_nid = val
+        else:
+            target_nid = None
+        if target_nid and target_nid in RESOURCES.fonts:
+            return target_nid
+        default_nid = DEFAULT_FONT_ASSIGNMENTS.get('ui_info', 'text')
+        if default_nid in RESOURCES.fonts:
+            return default_nid
+        return 'text'
+
     def get_font_colors(self) -> list[str]:
-        font_obj = RESOURCES.fonts.get('text')
+        font_nid = self._resolve_stat_font_nid()
+        font_obj = RESOURCES.fonts.get(font_nid)
         if font_obj and font_obj.palettes:
             return list(font_obj.palettes.keys())
-        return ['new-white', 'white', 'yellow', 'blue', 'green', 'red', 'orange', 'purple', 'grey']
-
-    def populate_stat_color_box(self):
-        self.stat_color_box.edit.blockSignals(True)
-        self.stat_color_box.edit.clear()
-        for color in self.get_font_colors():
-            self.stat_color_box.edit.addItem(color)
-        self.stat_color_box.edit.blockSignals(False)
+        return ['yellow', 'white', 'blue', 'green', 'red', 'orange', 'purple', 'grey']
 
     def refresh_font_colors(self):
+        font_nid = self._resolve_stat_font_nid()
+        self.stat_color_box.setToolTip(
+            _("Font palette color from '%s' used when Colored Stat is enabled") % font_nid
+        )
         current_palettes = self.get_font_colors()
+        curr_val = (self.current.stat_color or 'yellow') if self.current else None
+        expected_palettes = list(current_palettes)
+        if curr_val and curr_val not in expected_palettes:
+            expected_palettes.append(curr_val)
         existing_palettes = [self.stat_color_box.edit.itemText(i) for i in range(self.stat_color_box.edit.count())]
-        if current_palettes != existing_palettes:
-            curr_val = self.current.stat_color if self.current else 'new-white'
-            self.populate_stat_color_box()
-            self.stat_color_box.edit.setValue(curr_val)
+        if expected_palettes != existing_palettes:
+            self.stat_color_box.edit.blockSignals(True)
+            self.stat_color_box.edit.clear()
+            for color in expected_palettes:
+                self.stat_color_box.edit.addItem(color)
+            if curr_val:
+                self.stat_color_box.edit.setValue(curr_val)
+            self.stat_color_box.edit.blockSignals(False)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.refresh_font_colors()
 
     def on_nid_changed(self, old_nid, new_nid):
         HISTORY.rewrite(DType.STATS, old_nid, new_nid)
@@ -126,8 +155,12 @@ class StatTypeProperties(QWidget):
         self.current.growth_colors = bool(state)
 
     def colored_stat_changed(self, state):
+        if not self.current:
+            return
         enabled = bool(state)
         self.current.colored_stat = enabled
+        if enabled:
+            self.refresh_font_colors()
         self.stat_color_box.setEnabled(enabled)
 
     def stat_color_changed(self, val):
@@ -144,15 +177,17 @@ class StatTypeProperties(QWidget):
         self.name_box.edit.setText(current.name)
         self.max_box.edit.setValue(current.maximum)
         self.growth_colors_box.edit.setChecked(bool(current.growth_colors))
-        
-        colored_stat = getattr(current, 'colored_stat', False)
-        self.colored_stat_box.edit.setChecked(bool(colored_stat))
-        self.stat_color_box.setEnabled(bool(colored_stat))
 
-        stat_color = getattr(current, 'stat_color', 'new-white') or 'new-white'
-        if self.stat_color_box.edit.findText(stat_color) == -1:
-            self.stat_color_box.edit.addItem(stat_color)
+        colored_stat = bool(current.colored_stat)
+        self.colored_stat_box.edit.blockSignals(True)
+        self.colored_stat_box.edit.setChecked(colored_stat)
+        self.colored_stat_box.edit.blockSignals(False)
+        self.stat_color_box.setEnabled(colored_stat)
+
+        stat_color = current.stat_color or 'yellow'
+        self.stat_color_box.edit.blockSignals(True)
         self.stat_color_box.edit.setValue(stat_color)
+        self.stat_color_box.edit.blockSignals(False)
 
         self.hidden_stat_box.edit.setChecked(bool(current.hidden_stat))
         self.desc_box.edit.setText(current.desc)

@@ -3,7 +3,7 @@ from app.data.database.database import DB
 
 from app.engine.sound import get_sound_thread
 from app.engine.sprites import SPRITES
-from app.engine.fonts import FONT
+from app.engine.fonts import get_font
 from app.engine.state import MapState
 
 from app.engine import base_surf, image_mods, text_funcs, engine
@@ -53,11 +53,12 @@ class VictoryState(MapState):
 
         turns_str = text_funcs.translate('Turns')
         mvp_str = text_funcs.translate('MVP')
-        vic_font = 'ui_victory' if 'ui_victory' in FONT else 'text'
-        FONT[f'{vic_font}-yellow'].blit(turns_str, bg, (4, 4))
-        FONT[f'{vic_font}-yellow'].blit(mvp_str, bg, (4, 20))
-        FONT[f'{vic_font}-blue'].blit_center(turns, bg, (menu_width - 40, 4))
-        FONT[f'{vic_font}-blue'].blit_center(mvp, bg, (menu_width - 40, 20))
+        font_yellow = get_font('ui_victory-yellow', 'text-yellow')
+        font_blue = get_font('ui_victory-blue', 'text-blue')
+        font_yellow.blit(turns_str, bg, (4, 4))
+        font_yellow.blit(mvp_str, bg, (4, 20))
+        font_blue.blit_center(turns, bg, (menu_width - 40, 4))
+        font_blue.blit_center(mvp, bg, (menu_width - 40, 20))
 
         return bg
 

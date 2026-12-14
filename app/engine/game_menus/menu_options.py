@@ -17,7 +17,7 @@ class EmptyOption():
     def __init__(self, idx):
         self.idx = idx
         self.help_box = None
-        self.font = 'text'
+        self.font = 'ui_choice'
         self.color = None
         self.ignore = True
         self._width = 104
@@ -94,7 +94,7 @@ class AchievementOption(BasicOption):
         self.idx = idx
         self.achievement = achievement
         self.help_box = None
-        self.font = 'text'
+        self.font = 'ui_choice'
         self.color = None
         self.ignore = False
         self.mode = None
@@ -136,13 +136,14 @@ class AchievementOption(BasicOption):
             desc = "???"
         else:
             desc = self.achievement.desc
+        desc_color = self.get_color()
         if rendered_text_width([desc_font], [desc]) > 220:
             desc_font = 'narrow'
-        render_text(surf, [desc_font], [desc], [self.get_color()], (x + x_offset, y + 13))
+        render_text(surf, [desc_font], [desc], [desc_color], (x + x_offset, y + 13))
 
     def get_color(self):
         if self.achievement.get_complete():
-            return 'white'
+            return None
         return 'grey'
 
 class NullOption(BasicOption):
@@ -232,8 +233,10 @@ class ChapterSelectOption(TitleOption):
         self.option_bg_prefix = option_bg_name
         self.set_bg_color(bg_color)
 
-        self.font = 'chapter'
-        self.color = 'grey'
+        self.font = 'ui_save_load' if 'ui_save_load' in FONT else 'chapter'
+        self.color = (FONT[self.font].default_color
+                      if self.font in FONT and FONT[self.font].default_color
+                      else 'grey')
         self.ignore = False
 
     def set_bg_color(self, color):
@@ -353,7 +356,7 @@ class ItemOption(BasicOption):
         main_font = self.font
         if text_width(main_font, self.item.name) > 60:
             main_font = 'narrow'
-        uses_font = 'text'
+        uses_font = self.font
         render_text(surf, [main_font], [self.item.name], [main_color], (x + 20, y))
 
         # Draw Uses String
@@ -415,7 +418,7 @@ class FullItemOption(ItemOption):
         width = text_width(main_font, self.item.name)
         if width > 60:
             main_font = 'narrow'
-        uses_font = 'text'
+        uses_font = self.font
         render_text(surf, [main_font], [self.item.name], [main_color], (x + 20, y))
 
         uses_string_a = '--'
@@ -464,7 +467,7 @@ class ValueItemOption(ItemOption):
         width = text_width(main_font, self.item.name)
         if width > 60:
             main_font = 'narrow'
-        uses_font = 'text'
+        uses_font = self.font
         render_text(surf, [main_font], [self.item.name], [main_color], (x + 20, y))
 
         uses_string = '--'
@@ -513,7 +516,7 @@ class RepairValueItemOption(ValueItemOption):
         width = text_width(main_font, self.item.name)
         if width > 60:
             main_font = 'narrow'
-        uses_font = 'text'
+        uses_font = self.font
         render_text(surf, [main_font], [self.item.name], [main_color], (x + 20, y))
 
         uses_string = '--'

@@ -3,6 +3,7 @@ from PyQt5.QtCore import Qt
 
 from app.utilities import str_utils
 from app.data.database.database import DB
+from app.data.resources.resources import RESOURCES
 
 from app.extensions.custom_gui import ComboBox, DeletionTab
 from app.extensions.list_models import MultiAttrListModel, DefaultMultiAttrListModel
@@ -40,6 +41,7 @@ class WeaponRankMultiModel(MultiAttrListModel):
             if reference_dialogs.check_delete(DType.WEAPON_RANKS, element.rank, 'Weapon Rank', self.window,
                                               lambda: ObjBox("Rank", reference_dialogs.NidListModel, lambda: others, self.window),
                                               extra_tabs=extra_tabs, on_swap=swap_caps):
+                RESOURCES.fonts.ui_assignments.pop(f'weapon_rank_{element.rank}', None)
                 super().delete(idx)
 
     def create_new(self):
@@ -52,6 +54,9 @@ class WeaponRankMultiModel(MultiAttrListModel):
     def on_attr_changed(self, data, attr, old_value, new_value):
         if attr == 'rank':
             self._data.update_nid(data, new_value)
+            old_role = f'weapon_rank_{old_value}'
+            if old_role in RESOURCES.fonts.ui_assignments:
+                RESOURCES.fonts.ui_assignments[f'weapon_rank_{new_value}'] = RESOURCES.fonts.ui_assignments.pop(old_role)
             HISTORY.rewrite(DType.WEAPON_RANKS, old_value, new_value)
         elif attr == 'requirement':
             with HISTORY.modifying([(klass, DB.classes) for klass in DB.classes]):

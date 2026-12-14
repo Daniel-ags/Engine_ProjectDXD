@@ -11,7 +11,7 @@ from app.engine import (convoy_funcs, engine, gui, image_mods,
 from app.engine.background import SpriteBackground
 from app.engine.combat import interaction
 from app.engine.fluid_scroll import FluidScroll
-from app.engine.fonts import FONT
+from app.engine.fonts import FONT, get_font
 from app.engine.game_state import game
 from app.engine.input_manager import get_input_manager
 from app.engine.sound import get_sound_thread
@@ -289,7 +289,9 @@ class PrepMainState(State):
         cur = self.menu.get_current()
         title_text = "To Battle" if cur == "Fight" else cur
 
-        text_w = FONT['text'].width(title_text)
+        prep_font = get_font('ui_prep', 'text')
+        prep_yellow = get_font('ui_prep-yellow', 'text-yellow')
+        text_w = prep_font.width(title_text)
         card_w = max(72, ((text_w + 16 + 7) // 8) * 8)
         card_h = 24
         card_x = (WINWIDTH - card_w) // 2
@@ -299,15 +301,17 @@ class PrepMainState(State):
         card_surf = image_mods.make_translucent(card_surf, 0.1)
 
         t_x = (card_w - text_w) // 2
-        t_y = (card_h - FONT['text'].height) // 2
-        FONT['text-yellow'].blit(title_text, card_surf, (t_x, t_y))
+        t_y = (card_h - prep_font.height) // 2
+        prep_yellow.blit(title_text, card_surf, (t_x, t_y))
         surf.blit(card_surf, (card_x, card_y))
 
     def _draw_active_title_card(self, surf):
         cur = self.menu.get_current()
         title_text = "To Battle" if cur == "Fight" else self.full_names.get(cur, cur)
 
-        text_w = FONT['text'].width(title_text)
+        prep_font = get_font('ui_prep', 'text')
+        prep_yellow = get_font('ui_prep-yellow', 'text-yellow')
+        text_w = prep_font.width(title_text)
         card_w = max(72, ((text_w + 16 + 7) // 8) * 8)
         card_h = 24
         card_x = (WINWIDTH - card_w) // 2
@@ -317,8 +321,8 @@ class PrepMainState(State):
         card_surf = image_mods.make_translucent(card_surf, 0.1)
 
         t_x = (card_w - text_w) // 2
-        t_y = (card_h - FONT['text'].height) // 2
-        FONT['text-yellow'].blit(title_text, card_surf, (t_x, t_y))
+        t_y = (card_h - prep_font.height) // 2
+        prep_yellow.blit(title_text, card_surf, (t_x, t_y))
         surf.blit(card_surf, (card_x, card_y))
 
     def draw(self, surf):
@@ -463,11 +467,13 @@ class PrepPickUnitsState(State):
             num_slots = len(game.get_all_formation_spots())
         num_on_map = len(on_map)
         pick_s = ['Pick ', str(num_slots - num_on_map), ' units  ', str(num_on_map), '/', str(num_slots)]
-        pick_f = ['text', 'text-blue', 'text', 'text-blue', 'text', 'text-blue']
+        prep_font = get_font('ui_prep', 'text')
+        prep_blue = get_font('ui_prep-blue', 'text-blue')
+        pick_f = [prep_font, prep_blue, prep_font, prep_blue, prep_font, prep_blue]
         left_justify = 8
         for word, font in zip(pick_s, pick_f):
-            FONT[font].blit(word, bg_surf, (left_justify, 4))
-            left_justify += FONT[font].width(word)
+            font.blit(word, bg_surf, (left_justify, 4))
+            left_justify += font.width(word)
         surf.blit(bg_surf, (110, 4))
 
     def draw_fatigue_card(self, surf):
@@ -481,7 +487,7 @@ class PrepPickUnitsState(State):
             text = text_funcs.translate('Fatigued')
         else:
             text = text_funcs.translate('Ready!')
-        FONT['text'].blit_center(text, bg_surf, (66, 4))
+        get_font('ui_prep', 'text').blit_center(text, bg_surf, (66, 4))
         surf.blit(bg_surf, topleft)
 
     def draw(self, surf):
@@ -861,12 +867,15 @@ class PrepFormationMenuState(MapState):
 def draw_funds(surf):
     # Draw R: Info display
     helper = get_input_manager().get_button_name('INFO').upper()
-    FONT['text-yellow'].blit(helper, surf, (123, 143))
-    FONT['text'].blit(': Info', surf, (123 + FONT['text-blue'].width(helper), 143))
+    font_yellow = get_font('ui_prep-yellow', 'text-yellow')
+    font_blue = get_font('ui_prep-blue', 'text-blue')
+    font_base = get_font('ui_prep', 'text')
+    font_yellow.blit(helper, surf, (123, 143))
+    font_base.blit(': Info', surf, (123 + font_blue.width(helper), 143))
     # Draw Funds display
     surf.blit(SPRITES.get('funds_display'), (168, 137))
     money = str(game.get_money())
-    FONT['text-blue'].blit_right(money, surf, (219, 141))
+    font_blue.blit_right(money, surf, (219, 141))
 
 
 class PrepManageState(State):
@@ -910,7 +919,7 @@ class PrepManageState(State):
     def create_quick_disp(self):
         sprite = SPRITES.get('buttons')
         buttons = [sprite.subsurface(0, 66, 14, 13), sprite.subsurface(0, 165, 33, 9)]
-        font = FONT.get('ui_prep', FONT['text'])
+        font = get_font('ui_prep', 'text')
         commands = ['Manage', 'Optimize All']
         commands = [text_funcs.translate(c) for c in commands]
         size = (49 + max(font.width(c) for c in commands), 40)
@@ -990,9 +999,10 @@ class OptimizeAllChoiceState(State):
         self.menu.set_horizontal(True)
 
         width = sum(option.width() + 8 for option in self.menu.options) + 16
-        owidth = FONT['text'].width('Optimize All?') + 8
+        prep_font = get_font('ui_prep', 'text')
+        owidth = prep_font.width('Optimize All?') + 8
         self.bg_surf = base_surf.create_base_surf(max(width, owidth), 40)
-        FONT['text'].blit('Optimize All?', self.bg_surf, (self.bg_surf.get_width()//2 - owidth//2 + 4, 4))
+        prep_font.blit('Optimize All?', self.bg_surf, (self.bg_surf.get_width()//2 - owidth//2 + 4, 4))
 
     def take_input(self, event):
         self.menu.handle_mouse()
@@ -1868,21 +1878,23 @@ class PrepMarketState(State):
         box_y = (WINHEIGHT - box_h) // 2
         box = base_surf.create_base_surf(box_w, box_h, 'menu_bg_base')
 
+        prep_font = get_font('ui_prep', 'text')
+        prep_yellow = get_font('ui_prep-yellow', 'text-yellow')
         # 1. Título da transação ("Buy for 460G?" / "Sell for 230G?")
         action_word = 'Buy' if self.confirm_mode == 'buy' else 'Sell'
         prompt = f"{action_word} for {self.confirm_price}G?"
-        FONT['text-yellow'].blit_center(prompt, box, (box_w // 2, 6))
+        prep_yellow.blit_center(prompt, box, (box_w // 2, 6))
 
         # 2. Ícone e nome do item centralizados
         item_name = self.confirm_item.name
-        name_w = FONT['text'].width(item_name)
+        name_w = prep_font.width(item_name)
         item_x = max(8, (box_w - (18 + name_w)) // 2)
         icons.draw_item(box, self.confirm_item, (item_x, 20), cooldown=False)
-        FONT['text'].blit(item_name, box, (item_x + 18, 22))
+        prep_font.blit(item_name, box, (item_x + 18, 22))
 
         # 3. Opções Yes / No lado a lado
-        yes_font = FONT['text-yellow'] if self.confirm_idx == 0 else FONT['text']
-        no_font = FONT['text-yellow'] if self.confirm_idx == 1 else FONT['text']
+        yes_font = prep_yellow if self.confirm_idx == 0 else prep_font
+        no_font = prep_yellow if self.confirm_idx == 1 else prep_font
         yes_font.blit('Yes', box, (40, 42))
         no_font.blit('No', box, (94, 42))
 
@@ -1902,7 +1914,7 @@ class PrepMarketState(State):
         # Money
         surf.blit(SPRITES.get('funds_display'), (10, WINHEIGHT - 24))
         money = str(game.get_money())
-        FONT['text-blue'].blit_right(money, surf, (61, WINHEIGHT - 20))
+        get_font('ui_prep-blue', 'text-blue').blit_right(money, surf, (61, WINHEIGHT - 20))
         self.money_counter_disp.draw(surf)
 
         if self.display_menu.info_flag:

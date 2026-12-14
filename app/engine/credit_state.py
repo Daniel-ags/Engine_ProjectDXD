@@ -165,7 +165,7 @@ class CreditDisplay():
         self.pages = []
         self.num_pages = 0
         self.page_num = 0
-        self.font = 'ui_credits_body' if 'ui_credits_body' in FONT else 'text'
+        self.font = 'ui_record_book' if 'ui_record_book' in FONT else 'text'
 
         self.topleft = (84, 4)
         self.width = WINWIDTH - 84
@@ -235,7 +235,7 @@ class CreditDisplay():
                     if credit.credit_type == 'Text':
                         text = text_funcs.translate_and_text_evaluate(credit.contrib[0][1]).split('\n')
                         for line in text:
-                            dlg = dialog.Dialog(line, font_type=self.font, font_color="white", num_lines=8, draw_cursor=False)
+                            dlg = dialog.Dialog(line, font_type=self.font, font_color=None, num_lines=8, draw_cursor=False)
                             dlg.position = self.topleft[0], self.topleft[1] + 12
                             dlg.text_width = WINWIDTH - 100
                             dlg.reformat()
@@ -381,7 +381,10 @@ class CreditDisplay():
         surf = engine.create_surface((WINWIDTH, WINHEIGHT), transparent=True)
 
         header = credit.header()
-        render_text(surf, ['text'], [header], ['blue'], utils.tuple_add((self.width // 2, 4), self.topleft), HAlignment.CENTER)
+        header_color = (FONT[self.font].default_color
+                        if self.font in FONT and FONT[self.font].default_color and FONT[self.font].default_color != 'white'
+                        else 'blue')
+        render_text(surf, [self.font], [header], [header_color], utils.tuple_add((self.width // 2, 4), self.topleft), HAlignment.CENTER)
 
         if credit.credit_type == ResourceType.ICONS80:
             im = self.get_icon_by_credit(credit)
@@ -434,7 +437,7 @@ class CreditDisplay():
 
         if self.num_pages > 1:
             text = '%d / %d' % (self.page_num + 1, self.num_pages)
-            render_text(surf, ['text'], [text], ['yellow'], utils.tuple_add((self.width - 8, WINHEIGHT - 12 - 16), self.topleft), HAlignment.RIGHT)
+            render_text(surf, [self.font], [text], ['yellow'], utils.tuple_add((self.width - 8, WINHEIGHT - 12 - 16), self.topleft), HAlignment.RIGHT)
 
         return surf
 

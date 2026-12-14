@@ -12,7 +12,7 @@ from app.constants import WINHEIGHT, WINWIDTH
 from app.engine import base_surf, engine, gui, image_mods
 from app.engine.background import SpriteBackground
 from app.engine.battle_animation import BattleAnimation
-from app.engine.fonts import FONT
+from app.engine.fonts import FONT, get_font
 from app.engine.graphics.text.text_renderer import render_text
 from app.engine.game_state import game
 from app.engine.input_manager import get_input_manager
@@ -471,20 +471,22 @@ class TurnwheelDisplay():
         if self.desc:
             num_lines = len(self.desc)
             bg = base_surf.create_base_surf(WINWIDTH, 8 + 16 * num_lines, 'menu_bg_clear')
+            desc_font = 'ui_choice' if 'ui_choice' in FONT else 'text'
             for idx, line in enumerate(self.desc):
-                render_text(bg, ['text'], [line], [None], (4, 4 + 16 * idx))
+                render_text(bg, [desc_font], [line], [None], (4, 4 + 16 * idx))
             if self.transition != 0:
                 bg = image_mods.make_translucent(bg, -self.transition/24.)
             surf.blit(bg, (0, 0))
 
         # Turncount
+        blue_font = get_font('ui_choice-blue', 'text-blue')
         golden_words_surf = SPRITES.get('golden_words')
         # Get turn
         turn_surf = engine.subsurface(golden_words_surf, (0, 17, 26, 10))
         turn_bg = base_surf.create_base_surf(48, 24)
         turn_bg = image_mods.make_translucent(turn_bg, .1)
         turn_bg.blit(turn_surf, (4, 6))
-        FONT['text-blue'].blit_right(str(self.turn), turn_bg, (44, 3))
+        blue_font.blit_right(str(self.turn), turn_bg, (44, 3))
         surf.blit(turn_bg, (WINWIDTH - 52, 4 + self.transition))
         # Unit Count
         count_bg = base_surf.create_base_surf(48, 24)
@@ -492,16 +494,16 @@ class TurnwheelDisplay():
         player_units = [unit for unit in game.units if unit.team == 'player' and unit.position]
         unused_units = [unit for unit in player_units if not unit.finished]
         count_str = str(len(unused_units)) + "/" + str(len(player_units))
-        count_width = FONT['text-blue'].width(count_str)
-        FONT['text-blue'].blit(count_str, count_bg, (24 - count_width/2, 3))
+        count_width = blue_font.width(count_str)
+        blue_font.blit(count_str, count_bg, (24 - count_width/2, 3))
         surf.blit(count_bg, (4, WINHEIGHT - 28 - self.transition))
         # Num uses
         if game.game_vars.get('_max_turnwheel_uses', -1) > 0:
             uses_bg = base_surf.create_base_surf(48, 24)
             uses_bg = image_mods.make_translucent(uses_bg, .1)
             uses_text = str(game.game_vars['_current_turnwheel_uses']) + ' Left'
-            x = 48 - FONT['text-blue'].width(uses_text) - 8
-            FONT['text-blue'].blit(uses_text, uses_bg, (x, 4))
+            x = 48 - blue_font.width(uses_text) - 8
+            blue_font.blit(uses_text, uses_bg, (x, 4))
             surf.blit(uses_bg, (WINWIDTH - 52, WINHEIGHT - 28 - self.transition))
 
 class TurnwheelState(MapState):

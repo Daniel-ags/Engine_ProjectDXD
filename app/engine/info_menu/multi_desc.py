@@ -5,6 +5,7 @@ import logging
 
 from app.engine import engine, item_system, skill_system, text_funcs
 from app.engine.dialog import DialogState
+from app.engine.fonts import FONT
 from app.engine.graphics.text.text_renderer import render_text
 from app.engine.help_menu import HelpDialog, ItemHelpDialog, SkillHelpDialog
 from app.engine.info_menu.multi_desc_utils import InfoSource, Page, PageType, RawPages
@@ -132,7 +133,8 @@ def draw_page_number(surf, help_box: HelpDialog, top_left: tuple[int, int], box_
         return
     x = top_left[0] + help_box.get_width() - 16
     y = top_left[1] + help_box.get_height() - 8 if box_at_top else top_left[1] - 4
-    render_text(surf, ['small-yellow'], ['%d/%d' % (page + 1, num_pages)], [], (x, y), HAlignment.RIGHT)
+    page_font = 'small-yellow' if 'small-yellow' in FONT else ('small' if 'small' in FONT else 'text')
+    render_text(surf, [page_font], ['%d/%d' % (page + 1, num_pages)], [], (x, y), HAlignment.RIGHT)
 
 class PagedHelpDialog(HelpDialog):
     """

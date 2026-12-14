@@ -1,7 +1,7 @@
 from app.constants import WINWIDTH, WINHEIGHT
 from app.engine.sound import get_sound_thread
 from app.engine.sprites import SPRITES
-from app.engine.fonts import FONT
+from app.engine.fonts import get_font
 from app.engine.state import MapState, State
 from app.engine.fluid_scroll import FluidScroll
 from app.engine.input_manager import get_input_manager
@@ -311,35 +311,37 @@ class PartyTransferState(State):
         self.menu2.draw(surf)
 
         # Draw party names and limits
-        FONT['text-blue'].blit(self.top_party_name, surf, (6, -2))
-        FONT['text-blue'].blit(self.bottom_party_name, surf, (6, 77))
+        blue_font = get_font('ui_prep-blue', 'text-blue')
+        red_font = get_font('ui_prep-red', 'text-red')
+        blue_font.blit(self.top_party_name, surf, (6, -2))
+        blue_font.blit(self.bottom_party_name, surf, (6, 77))
 
         if self.top_party_limit:
             top_party_full = [str(len(self.top_units)), '/', str(self.top_party_limit)]
             left_justify = 100
             if len(self.top_units) <= self.top_party_limit:
-                top_font = ['text-blue', 'text-blue', 'text-blue']
+                top_font = [blue_font, blue_font, blue_font]
             else:
-                top_font = ['text-red', 'text-blue', 'text-blue']
+                top_font = [red_font, blue_font, blue_font]
             for word, font in zip(top_party_full, top_font):
-                FONT[font].blit(word, surf, (left_justify, -2))
-                left_justify += FONT[font].width(word)
+                font.blit(word, surf, (left_justify, -2))
+                left_justify += font.width(word)
 
         if self.bottom_party_limit:
             bottom_party_full = [str(len(self.bottom_units)), '/', str(self.bottom_party_limit)]
             left_justify = 100
             if len(self.bottom_units) <= self.bottom_party_limit:
-                bottom_font = ['text-blue', 'text-blue', 'text-blue']
+                bottom_font = [blue_font, blue_font, blue_font]
             else:
-                bottom_font = ['text-red', 'text-blue', 'text-blue']
+                bottom_font = [red_font, blue_font, blue_font]
             for word, font in zip(bottom_party_full, bottom_font):
-                FONT[font].blit(word, surf, (left_justify, 77))
-                left_justify += FONT[font].width(word)
+                font.blit(word, surf, (left_justify, 77))
+                left_justify += font.width(word)
 
         # Draw button info
         sprite = SPRITES.get('buttons')
         buttons = [sprite.subsurface(0, 66, 14, 13), sprite.subsurface(0, 165, 33, 9)]
-        font = FONT['text']
+        font = get_font('ui_prep', 'text')
         commands = ['Swap', 'Done']
         commands = [text_funcs.translate(c) for c in commands]
         size = (49 + max(font.width(c) for c in commands), 40)
@@ -397,14 +399,15 @@ class PartyTransferConfirmState(MapState):
         self.orientation = 'vertical'
         self.menu = menus.Choice(None, options_list, 'center', None)
         self.bg_surf, self.topleft = self.create_bg_surf()
-        self.menu.topleft = (self.topleft[0], self.topleft[1] + FONT['text'].height)
+        self.menu.topleft = (self.topleft[0], self.topleft[1] + get_font('ui_prep', 'text').height)
 
     def create_bg_surf(self):
-        width_of_header = FONT['text'].width(self.header) + 16
+        header_font = get_font('ui_prep', 'text')
+        width_of_header = header_font.width(self.header) + 16
         menu_width = self.menu.get_menu_width()
         width = max(width_of_header, menu_width)
-        menu_height = self.menu.get_menu_height() if self.orientation == 'vertical' else FONT['text'].height + 8
-        height = menu_height + FONT['text'].height
+        menu_height = self.menu.get_menu_height() if self.orientation == 'vertical' else header_font.height + 8
+        height = menu_height + header_font.height
         bg_surf = base_surf.create_base_surf(width, height, 'menu_bg_base')
         topleft = (WINWIDTH//2 - width//2, WINHEIGHT//2 - height//2)
         return bg_surf, topleft
@@ -439,7 +442,7 @@ class PartyTransferConfirmState(MapState):
 
     def draw(self, surf):
         surf.blit(self.bg_surf, self.topleft)
-        FONT['text'].blit(self.header, surf, (self.topleft[0] + 4, self.topleft[1] + 4))
+        get_font('ui_prep', 'text').blit(self.header, surf, (self.topleft[0] + 4, self.topleft[1] + 4))
 
         # Place Menu on background
         self.menu.draw(surf)

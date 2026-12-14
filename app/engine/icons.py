@@ -13,7 +13,7 @@ from app.data.resources.resources import RESOURCES
 from app.data.database.database import DB
 
 from app.engine.sprites import SPRITES
-from app.engine.fonts import FONT
+from app.engine.fonts import FONT, get_font
 from app.engine import engine, skill_system, image_mods, unit_funcs
 
 if TYPE_CHECKING:
@@ -103,7 +103,7 @@ def draw_skill(surf: engine.Surface, skill: skill.SkillObject | skills.SkillPref
     else:
         text = skill_system.get_text(skill)
         if text is not None:
-            FONT['text-new-white'].blit(text, surf, (topleft[0] + 16, topleft[1]))
+            get_font('text-blue', 'text').blit(text, surf, (topleft[0] + 16, topleft[1]))
 
     return surf
 
@@ -230,48 +230,54 @@ def draw_chibi(surf: engine.Surface, nid: str,
         surf.blit(image, utils.tuple_sub(bottomright, image.get_size()))
     return surf
 
+def _stat_value_font(base_font: str) -> BmpFont:
+    font_obj = FONT[base_font]
+    if font_obj.default_color == 'white' and f'{base_font}-blue' in FONT:
+        return FONT[f'{base_font}-blue']
+    return font_obj
+
 def draw_stat(surf: engine.Surface, stat_nid: str, unit: unit.UnitObject,
               topright: Tuple[int, int], compact:bool=False, font_nid: str = 'ui_info') -> None:
     base_font = font_nid if font_nid in FONT else 'text'
     if stat_nid not in DB.stats:
-        FONT[f'{base_font}-yellow'].blit_right('--', surf, topright)
+        get_font(f'{base_font}-yellow', base_font).blit_right('--', surf, topright)
         return
     value = unit.stats.get(stat_nid, 0)
     bonus = unit.stat_bonus(stat_nid)
     subtle_bonus = unit.subtle_stat_bonus(stat_nid)
     max_stat = unit.get_stat_cap(stat_nid)
+    val_font = _stat_value_font(base_font)
     if compact:
         if value >= max_stat:
-            draw_glow(surf, FONT[f'{base_font}-green'], str(value + bonus), topright, HAlignment.RIGHT)
+            draw_glow(surf, get_font(f'{base_font}-green', base_font), str(value + bonus), topright, HAlignment.RIGHT)
             return
 
         if bonus > 0:
-            typeface = FONT[f'{base_font}-green']
+            typeface = get_font(f'{base_font}-green', base_font)
         elif bonus < 0:
-            typeface = FONT[f'{base_font}-red']
+            typeface = get_font(f'{base_font}-red', base_font)
         else:
-            typeface = FONT[f'{base_font}-new-white']
+            typeface = val_font
         typeface.blit_right(str(value + bonus), surf, topright)
     else:
         # Recalc these values for full display
         value = value + subtle_bonus
         bonus = bonus - subtle_bonus
         if value >= max_stat:
-            draw_glow(surf, FONT[f'{base_font}-green'], str(value), topright, HAlignment.RIGHT)
+            draw_glow(surf, get_font(f'{base_font}-green', base_font), str(value), topright, HAlignment.RIGHT)
         else:
-            FONT[f'{base_font}-new-white'].blit_right(str(value), surf, topright)
-        
+            val_font.blit_right(str(value), surf, topright)
+
         if bonus > 0:
-            buff_font = 'ui_stat_buff' if 'ui_stat_buff' in FONT else ('ui_stat_bonus' if 'ui_stat_bonus' in FONT else 'small-green')
-            draw_glow(surf, FONT[buff_font], "+%d" % bonus, topright)
+            draw_glow(surf, get_font('ui_stat_buff', 'small-green'), "+%d" % bonus, topright)
         elif bonus < 0:
-            debuff_font = 'ui_stat_debuff' if 'ui_stat_debuff' in FONT else ('small-red' if 'small-red' in FONT else 'small')
-            draw_glow(surf, FONT[debuff_font], str(bonus), topright)
+            draw_glow(surf, get_font('ui_stat_debuff', 'small-red'), str(bonus), topright)
 
 def draw_growth(surf: engine.Surface, stat_nid: str, unit: unit.UnitObject,
                 topright: Tuple[int, int], compact:bool=False, percent: bool = False) -> None:
+    base_font_nid = 'ui_info' if 'ui_info' in FONT else 'text'
     if stat_nid not in DB.stats:
-        FONT['text-yellow'].blit_right('--', surf, topright)
+        get_font(f'{base_font_nid}-yellow', base_font_nid).blit_right('--', surf, topright)
         return
     value = unit_funcs.base_growth_rate(unit, stat_nid)
     value_and_bonus = unit_funcs.growth_rate(unit, stat_nid)
@@ -279,18 +285,17 @@ def draw_growth(surf: engine.Surface, stat_nid: str, unit: unit.UnitObject,
     if compact:
         pass
     else:
-        FONT['text-new-white'].blit_right(str(value), surf, topright)
+        growth_font = _stat_value_font(base_font_nid)
+        growth_font.blit_right(str(value), surf, topright)
         # The bonus follows the percent sign
         bonus_pos = topright
         if percent:
-            FONT['text-new-white'].blit('%', surf, topright)
-            bonus_pos = (topright[0] + FONT['text-new-white'].width('%'), topright[1])
+            growth_font.blit('%', surf, topright)
+            bonus_pos = (topright[0] + growth_font.width('%'), topright[1])
         if bonus > 0:
-            buff_font = 'ui_stat_buff' if 'ui_stat_buff' in FONT else ('ui_stat_bonus' if 'ui_stat_bonus' in FONT else 'small-green')
-            FONT[buff_font].blit("+%d" % bonus, surf, bonus_pos)
+            get_font('ui_stat_buff', 'small-green').blit("+%d" % bonus, surf, bonus_pos)
         elif bonus < 0:
-            debuff_font = 'ui_stat_debuff' if 'ui_stat_debuff' in FONT else ('small-red' if 'small-red' in FONT else 'small')
-            FONT[debuff_font].blit(str(bonus), surf, bonus_pos)
+            get_font('ui_stat_debuff', 'small-red').blit(str(bonus), surf, bonus_pos)
 
 def draw_glow(surf: engine.Surface, font_obj: BmpFont, text: str, topright: Tuple[int, int],
               align: HAlignment = HAlignment.LEFT, color: str = None) -> engine.Surface:
@@ -311,17 +316,19 @@ def draw_glow(surf: engine.Surface, font_obj: BmpFont, text: str, topright: Tupl
 
     if not color:
         color = font_obj.default_color
-    new_palette = font_obj.font_info.palettes[color]
-    default_palette = font_obj.font_info.palettes[font_obj.default_color]
-    conv_dict = {}
-    for idx, default_color in enumerate(default_palette):
-        if idx == 1:
-            continue
-        other_color = new_palette[idx]
-        new_color = [utils.clamp(interp.lerp(rgb, 255, white), 0, 255) for rgb in other_color[:3]] + [255]
-        conv_dict[tuple(default_color)] = tuple(new_color)
+    palettes = font_obj.font_info.palettes
+    new_palette = palettes.get(color)
+    default_palette = palettes.get(font_obj.default_color)
+    if new_palette and default_palette:
+        conv_dict = {}
+        for idx, default_color in enumerate(default_palette):
+            if idx == 1 or idx >= len(new_palette):
+                continue
+            other_color = new_palette[idx]
+            new_color = [utils.clamp(interp.lerp(rgb, 255, white), 0, 255) for rgb in other_color[:3]] + [255]
+            conv_dict[tuple(default_color)] = tuple(new_color)
 
-    image_mods.color_convert_alpha(stat_surf, conv_dict)
+        image_mods.color_convert_alpha(stat_surf, conv_dict)
     surf.blit(stat_surf, (0, 0))
 
     return surf

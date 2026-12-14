@@ -5,7 +5,7 @@ import datetime
 from app.constants import WINWIDTH, WINHEIGHT
 
 from app.engine.sprites import SPRITES
-from app.engine.fonts import FONT
+from app.engine.fonts import get_font
 from app.engine.sound import get_sound_thread
 from app.engine.state import State
 from app.engine import engine, background, base_surf, icons, menus
@@ -35,7 +35,7 @@ class ObjectiveMenuState(State):
 
         name_back_surf = SPRITES.get('chapter_select_green').copy()
         # Text
-        big_font = FONT['chapter-green']
+        big_font = get_font('chapter-green', 'chapter')
         center = (name_back_surf.get_width()//2, name_back_surf.get_height()//2 - big_font.height//2)
         big_font.blit_center(game.level.name, name_back_surf, center)
         surfaces.append((name_back_surf, (24, 2)))
@@ -63,10 +63,12 @@ class ObjectiveMenuState(State):
         g_surf = engine.subsurface(golden_words_surf, (40, 47, 9, 12))
         surfaces.append((g_surf, (2*WINWIDTH//3 - 9, 40)))
 
+        blue_font = get_font('ui_info-blue', 'text-blue')
+
         def top_surf(a, pos, game_get=None):
-            count_size = FONT['text-blue'].width(str(game_get)) + 1, FONT['text-blue'].height
+            count_size = blue_font.width(str(game_get)) + 1, blue_font.height
             count_surf = engine.create_surface(count_size, transparent=True)
-            FONT['text-blue'].blit(str(game_get), count_surf, (0, 0))
+            blue_font.blit(str(game_get), count_surf, (0, 0))
             surfaces.append((count_surf, (a*WINWIDTH//3 - pos[0] - count_surf.get_width(), pos[1])))
         # TurnCountSurf
         top_surf(1, (16, 38), game.turncount)
@@ -92,7 +94,7 @@ class ObjectiveMenuState(State):
 
         seed = str(game.game_vars['_random_seed'])
         seed_surf = engine.create_surface((28, 16), transparent=True)
-        FONT['text_numbers'].blit_center(seed, seed_surf, (14, 0))
+        get_font('text_numbers', 'text').blit_center(seed, seed_surf, (14, 0))
         surfaces.append((seed_surf, (WINWIDTH - 28, 4)))
 
         # Functions for Unit Count per Party
@@ -110,12 +112,12 @@ class ObjectiveMenuState(State):
                 surfaces.append((party_surf, (pos[0], pos[1])))
 
         def unit_count_surf(pos, get_units=None):
-            count_size = FONT['text-blue'].width(str(len(get_units))) + 6, FONT['text-blue'].height
+            count_size = blue_font.width(str(len(get_units))) + 6, blue_font.height
             countsurf = engine.create_surface(count_size, transparent=True)
             if len(get_units) > 0:
-                FONT['text-blue'].blit(str(len(get_units)), countsurf, (5, 0))
+                blue_font.blit(str(len(get_units)), countsurf, (5, 0))
             else:
-                FONT['text-blue'].blit("--", countsurf, (0, 0))
+                blue_font.blit("--", countsurf, (0, 0))
             surfaces.append((countsurf, (WINWIDTH - pos[0] - countsurf.get_width(), pos[1])))
 
         # PlayerUnits
@@ -150,23 +152,24 @@ class ObjectiveMenuState(State):
 
         # PartyLeaderSurf stats function
         def party_leader_surf(pos, font=None, game_get=None):
-            size = FONT[font].width(str(game_get)) + 1, FONT[font].height
+            leader_font = get_font(font, 'text')
+            size = leader_font.width(str(game_get)) + 1, leader_font.height
             surf = engine.create_surface(size, transparent=True)
-            FONT[font].blit(str(game_get), surf, (0, 0))
+            leader_font.blit(str(game_get), surf, (0, 0))
             surfaces.append((surf, (WINWIDTH - pos[0] - surf.get_width(), pos[1])))
 
         # Party Leader Name surf
-        party_leader_surf((40, 104), 'text-white', unit.name)
+        party_leader_surf((40, 104), 'ui_info', unit.name)
 
         # Party Leader Level Surf
         party_golden_words_surf(0, 48, 16, 24, (140, 122))
-        party_leader_surf((42, 120), 'text-blue', unit.level)
+        party_leader_surf((42, 120), 'ui_info-blue', unit.level)
 
         # Party Leader HP Surf
         party_golden_words_surf(16, 48, 20, 24, (140, 136))
-        HitPoints_size = FONT['text-blue'].width(str(unit.get_hp())) + 20, FONT['text-blue'].height
+        HitPoints_size = blue_font.width(str(unit.get_hp())) + 20, blue_font.height
         HitPoints_surf = engine.create_surface(HitPoints_size, transparent=True)
-        FONT['text-blue'].blit(str(unit.get_hp()) + '/' + str(unit.get_max_hp()), HitPoints_surf, (0, 0))
+        blue_font.blit(str(unit.get_hp()) + '/' + str(unit.get_max_hp()), HitPoints_surf, (0, 0))
         surfaces.append((HitPoints_surf, (WINWIDTH - 42 - HitPoints_surf.get_width(), 134)))
 
         return surfaces
@@ -240,6 +243,6 @@ class ObjectiveMenuState(State):
             seconds = '0' + seconds
 
         formatted_time = ':'.join([str(hours), minutes, seconds])
-        FONT['text-blue'].blit_right(formatted_time, surf, (WINWIDTH - 8, 38))
+        get_font('ui_info-blue', 'text-blue').blit_right(formatted_time, surf, (WINWIDTH - 8, 38))
 
         return surf

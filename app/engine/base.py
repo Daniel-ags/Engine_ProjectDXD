@@ -15,7 +15,7 @@ from app.engine.achievements import ACHIEVEMENTS
 
 from app.engine.sprites import SPRITES
 from app.engine.sound import get_sound_thread
-from app.engine.fonts import FONT
+from app.engine.fonts import FONT, get_font
 from app.engine.input_manager import get_input_manager
 from app.engine.state import State
 
@@ -232,7 +232,7 @@ class BaseMarketSelectState(prep.PrepManageState):
     def create_quick_disp(self):
         sprite = SPRITES.get('buttons')
         buttons = [sprite.subsurface(0, 66, 14, 13)]
-        font = FONT['text']
+        font = get_font('ui_prep', 'text')
         commands = ['Market']
         commands = [text_funcs.translate(c) for c in commands]
         size = (49 + max(font.width(c) for c in commands), 24)
@@ -391,7 +391,8 @@ class TitledChoice(menus.Choice):
         if self.title:
             title_color = 'yellow' if getattr(self, 'draw_cursor', False) else 'grey'
             title_pos = (self.title_x, self.box_topleft[1] + self.TITLE_TOP_PAD)
-            render_text(surf, ['text'], [self.title], [title_color], title_pos)
+            base_font = 'ui_prep' if 'ui_prep' in FONT else 'text'
+            render_text(surf, [base_font], [self.title], [title_color], title_pos)
 
         super().draw(surf)
         return surf
@@ -669,12 +670,14 @@ class BaseSkillsManageState(State):
 
         commands = [
             (self.btn_a_surf, a_label, a_color),
-            (self.btn_b_surf, "Back", 'white'),
-            (self.btn_r_surf, "Info", 'white'),
+            (self.btn_b_surf, "Back", None),
+            (self.btn_r_surf, "Info", None),
         ]
 
+        base_font = 'ui_prep' if 'ui_prep' in FONT else 'text'
+        prep_font = get_font('ui_prep', 'text')
         group_widths = [
-            btn.get_width() + self.BUTTON_ICON_TEXT_GAP + FONT['text'].width(label)
+            btn.get_width() + self.BUTTON_ICON_TEXT_GAP + prep_font.width(label)
             for btn, label, _ in commands
         ]
         total_w = sum(group_widths) + self.BUTTON_GROUP_GAP * (len(commands) - 1)
@@ -686,7 +689,7 @@ class BaseSkillsManageState(State):
         for (btn, label, color), item_w in zip(commands, group_widths):
             surf.blit(btn, (curr_x, btn_y))
             text_x = curr_x + btn.get_width() + self.BUTTON_ICON_TEXT_GAP
-            render_text(surf, ['text'], [label], [color], (text_x, text_y))
+            render_text(surf, [base_font], [label], [color], (text_x, text_y))
             curr_x += item_w + self.BUTTON_GROUP_GAP
 
     def draw(self, surf):
@@ -712,15 +715,16 @@ class BaseSkillsManageState(State):
             except Exception:
                 pass
 
-        render_text(surf, ['text'], [self.unit.name], ['white'], (self.UNIT_TEXT_X, self.UNIT_NAME_Y))
+        base_font = 'ui_prep' if 'ui_prep' in FONT else 'text'
+        render_text(surf, [base_font], [self.unit.name], [None], (self.UNIT_TEXT_X, self.UNIT_NAME_Y))
         klass = DB.classes.get(self.unit.klass)
         klass_name = klass.name if klass else ''
-        render_text(surf, ['text'], [klass_name], ['white'], (self.UNIT_TEXT_X, self.UNIT_CLASS_Y))
+        render_text(surf, [base_font], [klass_name], [None], (self.UNIT_TEXT_X, self.UNIT_CLASS_Y))
 
         slots_count = f"{len(self.equipped_skills)}/{self.unit.max_skills}"
         slots_color = 'yellow' if len(self.equipped_skills) < self.unit.max_skills else 'green'
-        render_text(surf, ['text'], ["Slots:"], ['white'], (self.SLOTS_LABEL_X, self.SLOTS_Y))
-        render_text(surf, ['text'], [slots_count], [slots_color], (self.SLOTS_COUNT_X, self.SLOTS_Y))
+        render_text(surf, [base_font], ["Slots:"], [None], (self.SLOTS_LABEL_X, self.SLOTS_Y))
+        render_text(surf, [base_font], [slots_count], [slots_color], (self.SLOTS_COUNT_X, self.SLOTS_Y))
 
         # 2. Painéis Centrais Simétricos (Personal Skills e Class Skills)
         if self.personal_menu:
@@ -755,7 +759,7 @@ class BaseSkillsSelectState(prep.PrepManageState):
         button_r = sprite.subsurface(0, 146, 24, 13)
         buttons = [button_a, button_b, button_r]
 
-        font = FONT['text']
+        font = get_font('ui_prep', 'text')
         commands = ['Manage', 'Back', 'Info']
 
         max_btn_w = max(btn.get_width() for btn in buttons)
@@ -787,8 +791,10 @@ class BaseSkillsSelectState(prep.PrepManageState):
         card_surf = image_mods.make_translucent(card_surf, 0.1)
         actual_w = card_surf.get_width()
 
+        base_font = 'ui_prep' if 'ui_prep' in FONT else 'text'
+        prep_font = get_font('ui_prep', 'text')
         # Nome da unidade
-        render_text(card_surf, ['text'], [unit.name], ['white'], (6, 4))
+        render_text(card_surf, [base_font], [unit.name], [None], (6, 4))
 
         # Contador de Slots Pessoais (Slots: X/Max)
         eq_skills = unit.get_equipped_skills()
@@ -796,26 +802,26 @@ class BaseSkillsSelectState(prep.PrepManageState):
         slots_label = "Slots:"
         slots_num = f"{len(eq_skills)}/{unit.max_skills}"
 
-        label_w = FONT['text'].width(slots_label)
-        num_w = FONT['text'].width(slots_num)
+        label_w = prep_font.width(slots_label)
+        num_w = prep_font.width(slots_num)
         total_slots_w = label_w + 3 + num_w
 
         start_x = actual_w - total_slots_w - 6
-        render_text(card_surf, ['text'], [slots_label], ['white'], (start_x, 4))
-        render_text(card_surf, ['text'], [slots_num], [slots_color], (start_x + label_w + 3, 4))
+        render_text(card_surf, [base_font], [slots_label], [None], (start_x, 4))
+        render_text(card_surf, [base_font], [slots_num], [slots_color], (start_x + label_w + 3, 4))
 
         # Lista exclusiva de Personal Skills Equipadas (até 3 linhas + indicador)
         if not eq_skills:
-            render_text(card_surf, ['text'], ["---"], ['grey'], (6, 18))
+            render_text(card_surf, [base_font], ["---"], ['grey'], (6, 18))
         elif len(eq_skills) <= 3:
             for idx, skill in enumerate(eq_skills):
                 y_offset = 18 + idx * 16
-                render_text(card_surf, ['text'], [skill.name], ['white'], (6, y_offset))
+                render_text(card_surf, [base_font], [skill.name], [None], (6, y_offset))
         else:
             for idx, skill in enumerate(eq_skills[:3]):
                 y_offset = 18 + idx * 16
-                render_text(card_surf, ['text'], [skill.name], ['white'], (6, y_offset))
-            render_text(card_surf, ['text'], [f"+{len(eq_skills) - 3} more..."], ['grey'], (6, 65))
+                render_text(card_surf, [base_font], [skill.name], [None], (6, y_offset))
+            render_text(card_surf, [base_font], [f"+{len(eq_skills) - 3} more..."], ['grey'], (6, 65))
 
         surf.blit(card_surf, topleft)
 
@@ -1134,14 +1140,15 @@ class SupportDisplay():
                 hover = self.draw_cursor and self.char_idx - start_index == idx
                 partner = self._process_support_partner(other_unit_nid, hover)
                 map_sprites.append(partner.map_sprite)
+                base_font = 'ui_prep' if 'ui_prep' in FONT else 'text'
                 # Blit name
-                render_text(bg_surf, ['text'], partner.name, None, (25, idx * 16 + 20))
+                render_text(bg_surf, [base_font], partner.name, None, (25, idx * 16 + 20))
                 # Blit affinity
                 if partner.affinity:
                     icons.draw_item(bg_surf, partner.affinity, (72, idx * 16 + 19))
                 # Blit support levels
                 for ridx, (rank, font_color) in enumerate(partner.rank_colors.items()):
-                    render_text(bg_surf, ['text'], [rank], [font_color], (90 + ridx * 10, idx * 16 + 20))
+                    render_text(bg_surf, [base_font], [rank], [font_color], (90 + ridx * 10, idx * 16 + 20))
 
             for idx, map_sprite in enumerate(map_sprites):
                 if map_sprite:
@@ -1545,8 +1552,9 @@ class LoreDisplay():
         text = text_funcs.translate_and_text_evaluate(self.lore.text, self=self.lore).split('\n')
         self.page_num = 0
         self.dialogs.clear()
+        lore_font = 'ui_prep' if 'ui_prep' in FONT else 'text'
         for line in text:
-            dlg = dialog.Dialog(line, font_type="text", font_color="white", num_lines=8, draw_cursor=False, speed=0)
+            dlg = dialog.Dialog(line, font_type=lore_font, font_color=None, num_lines=8, draw_cursor=False, speed=0)
             dlg.position = self.topleft[0], self.topleft[1] + 12
             dlg.text_width = WINWIDTH - 100
             dlg.reformat()
@@ -1592,11 +1600,12 @@ class LoreDisplay():
                 portrait = image_mods.make_translucent(portrait.convert_alpha(), 0.5)
                 image.blit(portrait, (utils.tuple_sub(image.get_size(), portrait.get_size(), bottomright_pad)))
 
-            render_text(image, ['text'], [self.lore.title], ['white'], (self.width // 2, 4), HAlignment.CENTER)
+            lore_font = 'ui_prep' if 'ui_prep' in FONT else 'text'
+            render_text(image, [lore_font], [self.lore.title], ['blue'], (self.width // 2, 4), HAlignment.CENTER)
 
             if self.num_pages > 1:
                 text = '%d / %d' % (self.page_num + 1, self.num_pages)
-                render_text(image, ['text'], [text], ['yellow'], (self.width - 8, WINHEIGHT - 12 - 16), HAlignment.RIGHT)
+                render_text(image, [lore_font], [text], ['yellow'], (self.width - 8, WINHEIGHT - 12 - 16), HAlignment.RIGHT)
 
             surf.blit(image, self.topleft)
 
@@ -1959,7 +1968,7 @@ class BaseBEXPSelectState(prep.PrepManageState):
     def create_quick_disp(self):
         sprite = SPRITES.get('buttons')
         buttons = [sprite.subsurface(0, 66, 14, 13)]
-        font = FONT['text']
+        font = get_font('ui_prep', 'text')
         commands = ['Manage']
         commands = [text_funcs.translate(c) for c in commands]
         size = (49 + max(font.width(c) for c in commands), 24)
@@ -2023,7 +2032,7 @@ class BaseBEXPAllocateState(State):
                         SPRITES.get('buttons').subsurface(1, 4, 13, 12),
                         SPRITES.get('buttons').subsurface(1, 50, 12, 13),
                         SPRITES.get('buttons').subsurface(1, 34, 12, 13)]
-        self.font = FONT['text']
+        self.font = get_font('ui_prep', 'text')
         self.commands = ['+1 EXP', '-1 EXP', 'To Next Level', 'Reset']
         pos = (
             33 + self.font.size(self.commands[2])[0] + 4, self.font.size(self.commands[2])[1] * len(self.commands) + 8)
@@ -2226,7 +2235,8 @@ class BaseAchievementState(State):
 
     def draw_top_section(self, surf, topleft, title):
         surf.blit(SPRITES.get('chapter_select_green'), (topleft[0], topleft[1]))
-        render_text(surf, ['text'], [title], ['yellow'], (topleft[0] + 98, topleft[1] + 8), HAlignment.CENTER)
+        ach_font = 'ui_prep' if 'ui_prep' in FONT else 'text'
+        render_text(surf, [ach_font], [title], ['yellow'], (topleft[0] + 98, topleft[1] + 8), HAlignment.CENTER)
         return surf
 
 class BaseSoundRoomState(State):

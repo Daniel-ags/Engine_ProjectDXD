@@ -8,7 +8,7 @@ from app.engine import (convoy_funcs, engine, gui, image_mods,
                         item_funcs, item_system, menus, text_funcs,
                         trade, skill_system)
 from app.engine.fluid_scroll import FluidScroll
-from app.engine.fonts import FONT
+from app.engine.fonts import get_font
 from app.engine.game_state import game
 from app.engine.prep import PrepMainState, setup_units
 from app.engine.sound import get_sound_thread
@@ -57,7 +57,7 @@ class PrepGBAMainState(State):
         b_size = [(37, 9), (18, 13)]
         buttons = [sprite.subsurface(0, 165, *b_size[0]), sprite.subsurface(0, 82, *b_size[1])]
 
-        font = FONT.get('ui_prep', FONT['text'])
+        font = get_font('ui_prep', 'text')
         commands = ['Fight!', 'Menu']
         commands = [text_funcs.translate(c) for c in commands]
 

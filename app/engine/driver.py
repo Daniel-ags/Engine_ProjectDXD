@@ -96,7 +96,7 @@ def save_screenshot(raw_events: list, surf):
         engine.save_surface(surf, 'screenshots/LT_%s.bmp' % current_time)
 
 def draw_fps(surf, fps_records):
-    from app.engine.fonts import FONT
+    from app.engine.fonts import get_font
     total_time = sum(fps_records)
     if total_time > 0:
         num_frames = len(fps_records)
@@ -106,13 +106,13 @@ def draw_fps(surf, fps_records):
     else:  # On the very first frame, can't figure out what the FPS is yet.
         fps, min_fps = "--", "--"
 
-    debug_font = FONT.get('system_debug-white', FONT['small-white'])
-    debug_font.blit(str(fps), surf, (surf.get_width() - 20, 0))
-    debug_font.blit(str(min_fps), surf, (surf.get_width() - 20, 12))
+    fps_font = get_font('system_debug', 'small-white')
+    fps_font.blit(str(fps), surf, (surf.get_width() - 20, 0))
+    fps_font.blit(str(min_fps), surf, (surf.get_width() - 20, 12))
 
 def draw_soft_reset(surf, remaining_time: int):
-    from app.engine.fonts import FONT
-    FONT['chapter-yellow'].blit(str(remaining_time), surf, (surf.get_width()//2 - 4, surf.get_height()//2 - 4))
+    from app.engine.fonts import get_font
+    get_font('chapter-yellow', 'chapter').blit(str(remaining_time), surf, (surf.get_width()//2 - 4, surf.get_height()//2 - 4))
 
 # Updates a frame may run to catch up when the last frame took too long, so the
 # game keeps its speed down to 30 frames a second. Each update draws as well, so
@@ -144,9 +144,9 @@ def plan_updates(behind: float, update_ms: float, game_speed: int) -> tuple[int,
     return num_updates, behind
 
 def draw_game_speed(surf, game_speed: int):
-    from app.engine.fonts import FONT
-    debug_font = FONT.get('system_debug-white', FONT['small-white'])
-    debug_font.blit('x%d' % game_speed, surf, (2, 0))
+    from app.engine.fonts import get_font
+    speed_font = get_font('system_debug', 'small-white')
+    speed_font.blit('x%d' % game_speed, surf, (2, 0))
 
 def check_soft_reset(game, inp) -> bool:
     return game.state.current() != 'title_start' and \

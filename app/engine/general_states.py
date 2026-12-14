@@ -14,7 +14,7 @@ from app.engine.objects.item import ItemObject
 from app.engine.objects.skill import SkillObject
 
 from app.engine.sprites import SPRITES
-from app.engine.fonts import FONT
+from app.engine.fonts import FONT, get_font
 from app.engine.sound import get_sound_thread
 from app.engine.state import State, MapState
 import app.engine.config as cf
@@ -2232,12 +2232,14 @@ class TargetingState(MapState):
         window = SPRITES.get('rescue_window').copy()
         con = str(equations.parser.rescue_weight(rescuee))
         aid = str(equations.parser.rescue_aid(self.cur_unit))
-        FONT['text-blue'].blit_right(con, window, (window.get_width() - 5, 72))
-        FONT['text-blue'].blit_right(aid, window, (window.get_width() - 5, 24))
+        con_font = get_font('ui_choice-blue', 'text-blue')
+        name_font = get_font('ui_choice', 'text')
+        con_font.blit_right(con, window, (window.get_width() - 5, 72))
+        con_font.blit_right(aid, window, (window.get_width() - 5, 24))
         rescuer_sprite = self.cur_unit.sprite.create_image('passive')
         rescuee_sprite = rescuee.sprite.create_image('passive')
-        FONT['text'].blit(self.cur_unit.name, window, (32, 8))
-        FONT['text'].blit(rescuee.name, window, (32, 56))
+        name_font.blit(self.cur_unit.name, window, (32, 8))
+        name_font.blit(rescuee.name, window, (32, 56))
 
         if game.cursor.position[0] > TILEX//2 + game.camera.get_x() - 1:
             topleft = (0, 0)
@@ -2254,12 +2256,14 @@ class TargetingState(MapState):
         window = SPRITES.get('give_window').copy()
         con = str(equations.parser.rescue_weight(traveler))
         aid = str(equations.parser.rescue_aid(give_to))
-        FONT['text-blue'].blit_right(con, window, (window.get_width() - 5, 24))
-        FONT['text-blue'].blit_right(aid, window, (window.get_width() - 5, 72))
+        con_font = get_font('ui_choice-blue', 'text-blue')
+        name_font = get_font('ui_choice', 'text')
+        con_font.blit_right(con, window, (window.get_width() - 5, 24))
+        con_font.blit_right(aid, window, (window.get_width() - 5, 72))
         traveler_sprite = traveler.sprite.create_image('passive')
         give_to_sprite = give_to.sprite.create_image('passive')
-        FONT['text'].blit(traveler.name, window, (32, 8))
-        FONT['text'].blit(give_to.name, window, (32, 56))
+        name_font.blit(traveler.name, window, (32, 8))
+        name_font.blit(give_to.name, window, (32, 56))
 
         if game.cursor.position[0] > TILEX//2 + game.camera.get_x() - 1:
             topleft = (0, 0)
@@ -3087,8 +3091,8 @@ class ShopState(State):
         d.position = (60, 8)
         d.text_width = WINWIDTH - 80
         d.width = d.text_width + 16
-        d.font = FONT['convo-white']
-        d.font_color = 'white'
+        d.font = get_font('convo-white', 'convo')
+        d.font_color = 'white' if (d.font.font_info and 'white' in d.font.font_info.palettes) else d.font.default_color
         d.reformat()
         return d
 
@@ -3348,7 +3352,7 @@ class ShopState(State):
         money_bg = image_mods.make_translucent(money_bg, .1)
         surf.blit(money_bg, (172, 48))
 
-        FONT['text-blue'].blit_right(str(game.get_money()), surf, (223, 48))
+        get_font('ui_choice-blue', 'text-blue').blit_right(str(game.get_money()), surf, (223, 48))
         self.money_counter_disp.draw(surf)
 
         return surf
@@ -3363,10 +3367,11 @@ class ShopState(State):
         else:
             self.buy_menu.draw(surf)
             if self.stock:
-                FONT['text'].blit_center(text_funcs.translate('Item'), surf, (80, 64), color='yellow')
-                FONT['text'].blit_center(text_funcs.translate('Uses'), surf, (128, 64), color='yellow')
-                FONT['text'].blit_center(text_funcs.translate('Stock'), surf, (156, 64), color='yellow')
-                FONT['text'].blit_center(text_funcs.translate('Price'), surf, (186, 64), color='yellow')
+                col_font = get_font('ui_choice-yellow', 'text-yellow')
+                col_font.blit_center(text_funcs.translate('Item'), surf, (80, 64))
+                col_font.blit_center(text_funcs.translate('Uses'), surf, (128, 64))
+                col_font.blit_center(text_funcs.translate('Stock'), surf, (156, 64))
+                col_font.blit_center(text_funcs.translate('Price'), surf, (186, 64))
             if self.buy_menu.info_flag:
                 surf = self.buy_menu.vert_draw_info(surf)
         if self.current_msg.is_done_or_wait():

@@ -11,7 +11,7 @@ from app.engine import engine, image_mods, icons, unit_funcs, aura_funcs, \
     action, banner, skill_system, exp_funcs, item_funcs, base_surf, menus, help_menu
 from app.engine.sprites import SPRITES
 from app.engine.sound import get_sound_thread
-from app.engine.fonts import FONT
+from app.engine.fonts import FONT, get_font
 from app.engine.fluid_scroll import FluidScroll
 from app.events import triggers
 from app.engine.state import State
@@ -654,7 +654,7 @@ class LevelUpScreen():
                 if anim:
                     self.animations.append(Animation(anim, (offset_pos[0] + 37, offset_pos[1] + 4), delay=80, hold=True))
                 else:
-                    color = 'white' if increase > 0 else 'purple'
+                    color = None if increase > 0 else 'purple'
                     text = f'+{increase}' if increase > 0 else str(increase)
                     stat_font = 'ui_level_up_bonus' if 'ui_level_up_bonus' in FONT else 'stat'
                     self.simple_nums.append((stat_font, color, text, (offset_pos[0] + 57, offset_pos[1] - 2), current_time))
@@ -682,12 +682,15 @@ class LevelUpScreen():
         new_color = image_mods.blend_colors((88, 16, -40), (-80, -32, 40), t)
 
         klass = self.old_class.name if not self.flipped else DB.classes.get(self.unit.klass).name
-        font = FONT['narrow'] if FONT['text'].width(klass) > 60 else FONT['text']
+        lvl_font = get_font('ui_level_up', 'text')
+        lvl_font_yellow = get_font('ui_level_up-yellow', 'text-yellow')
+        lvl_font_blue = get_font('ui_level_up-blue', 'text-blue')
+        font = get_font('narrow', 'text') if lvl_font.width(klass) > 60 else lvl_font
         font.blit(klass, sprite_top, (12, 3))
-        FONT['text-yellow'].blit('Lv', sprite_top, (self.width // 2 + 12, 3))
+        lvl_font_yellow.blit('Lv', sprite_top, (self.width // 2 + 12, 3))
 
         level = str(self.old_level) if self.state in ('scroll_in', 'init_wait') and not self.flipped else str(self.new_level)
-        FONT['text-new-white'].blit(level, sprite_top, (self.width // 2 + 50 - FONT['text-new-white'].width(level), 3))
+        lvl_font_blue.blit(level, sprite_top, (self.width // 2 + 50 - lvl_font_blue.width(level), 3))
 
         if engine.get_time() > self.flip_start_time:
             self.flip_timer = (engine.get_time() - self.flip_start_time) / 333
@@ -715,13 +718,14 @@ class LevelUpScreen():
         for animation in self.arrow_animations:
             animation.draw(sprite_bottom, blend=new_color)
 
+        lvl_font_nid = 'ui_level_up' if 'ui_level_up' in FONT else 'text'
         for idx, stat in enumerate(DB.stats.keys()):
             if idx >= len(self.stat_list):
                 continue
             pos = self.get_position(idx)
-            render_text(sprite_bottom, ['text'], [DB.stats.get(stat).name], ['yellow'], pos)
+            render_text(sprite_bottom, [lvl_font_nid], [DB.stats.get(stat).name], ['yellow'], pos)
             val = self.unit.stats[stat] - (self.stat_list[idx] if self.current_spark < idx else 0)
-            FONT['text-new-white'].blit(str(val), sprite_bottom, (pos[0] + 40 - FONT['text-new-white'].width(str(val)), pos[1]))
+            lvl_font_blue.blit(str(val), sprite_bottom, (pos[0] + 40 - lvl_font_blue.width(str(val)), pos[1]))
 
         icons.draw_portrait(surf, self.unit, bottomright=(WINWIDTH - 4, WINHEIGHT + self.unit_scroll_offset))
         surf.blit(sprite_bottom, self.topleft())
@@ -1116,10 +1120,12 @@ class SkillSwapLevelUpState(State):
         slots_count = f"{len(self.equipped_skills)}/{self.unit.max_skills}"
         slots_color = 'yellow' if len(self.equipped_skills) < self.unit.max_skills else 'green'
 
-        render_text(surf, ['text'], ["Skills"], ['yellow'], (self.box_x + 8, 13))
-        start_x = (self.box_x + 104) - FONT['text'].width("Slots:") - FONT['text'].width(slots_count)
-        render_text(surf, ['text'], ["Slots:"], ['white'], (start_x, 13))
-        render_text(surf, ['text'], [slots_count], [slots_color], (start_x + FONT['text'].width("Slots:") + 3, 13))
+        lvl_font_nid = 'ui_level_up' if 'ui_level_up' in FONT else 'text'
+        lvl_font = get_font('ui_level_up', 'text')
+        render_text(surf, [lvl_font_nid], ["Skills"], ['yellow'], (self.box_x + 8, 13))
+        start_x = (self.box_x + 104) - lvl_font.width("Slots:") - lvl_font.width(slots_count)
+        render_text(surf, [lvl_font_nid], ["Slots:"], [None], (start_x, 13))
+        render_text(surf, [lvl_font_nid], [slots_count], [slots_color], (start_x + lvl_font.width("Slots:") + 3, 13))
 
         if self.menu:
             self.menu.draw(surf)
@@ -1129,16 +1135,16 @@ class SkillSwapLevelUpState(State):
         
         # Título "New Skill Learned" centralizado no contêiner de 110px em verde
         title_text = "New Skill Learned"
-        title_w = text_width('text', title_text)
+        title_w = text_width(lvl_font_nid, title_text)
         title_x = self.right_box_x + (110 - title_w) // 2
-        render_text(surf, ['text'], [title_text], ['green'], (title_x, 13))
+        render_text(surf, [lvl_font_nid], [title_text], ['green'], (title_x, 13))
 
         new_name = self.new_skill_obj.name
-        name_font = 'narrow' if text_width('text', new_name) > 98 else 'text'
-        render_text(surf, [name_font], [new_name], ['white'], (self.right_box_x + 6, 28))
+        name_font = 'narrow' if text_width(lvl_font_nid, new_name) > 98 else lvl_font_nid
+        render_text(surf, [name_font], [new_name], [None], (self.right_box_x + 6, 28))
 
         for idx, line in enumerate(self.new_skill_desc_lines[:6]):
-            render_text(surf, ['narrow'], [line], ['white'], (self.right_box_x + 6, 44 + idx * 11))
+            render_text(surf, ['narrow'], [line], [None], (self.right_box_x + 6, 44 + idx * 11))
 
         # Botões posicionados logo abaixo do contêiner da esquerda (x=6, y=128)
         if self.button_disp:
@@ -1155,8 +1161,8 @@ class SkillSwapLevelUpState(State):
             render_text(surf, [self.confirm_font], [self.confirm_prompt], ['yellow'], (prompt_x, self.confirm_box_y + 7))
 
             center_x = self.confirm_box_x + self.confirm_box_w // 2
-            render_text(surf, ['text'], ["Yes"], ['yellow' if self.confirm_idx == 0 else 'white'], (center_x - 34, self.confirm_box_y + 28))
-            render_text(surf, ['text'], ["No"], ['yellow' if self.confirm_idx == 1 else 'white'], (center_x + 24, self.confirm_box_y + 28))
+            render_text(surf, [lvl_font_nid], ["Yes"], ['yellow' if self.confirm_idx == 0 else None], (center_x - 34, self.confirm_box_y + 28))
+            render_text(surf, [lvl_font_nid], ["No"], ['yellow' if self.confirm_idx == 1 else None], (center_x + 24, self.confirm_box_y + 28))
 
             cursor_x = (center_x - 50) if self.confirm_idx == 0 else (center_x + 8)
             self.confirm_cursor.draw(surf, cursor_x, self.confirm_box_y + 28)

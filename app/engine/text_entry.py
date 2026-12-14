@@ -1,7 +1,7 @@
 from app.constants import WINWIDTH, WINHEIGHT
 from app.engine.sound import get_sound_thread
 from app.engine.sprites import SPRITES
-from app.engine.fonts import FONT
+from app.engine.fonts import get_font
 from app.engine.state import MapState
 
 from app.engine import menus, action, base_surf, engine, banner
@@ -31,11 +31,12 @@ class TextEntryState(MapState):
         self.fluid.reset_on_change_state()
 
     def create_bg_surf(self):
-        width_of_header = FONT['text'].width(self.header) + 16
+        header_font = get_font('ui_choice', 'text')
+        width_of_header = header_font.width(self.header) + 16
         menu_width = self.menu.get_menu_width()
         width = max(width_of_header, menu_width)
         menu_height = self.menu.get_menu_height()
-        height = menu_height + FONT['text'].height
+        height = menu_height + header_font.height
         bg_surf = base_surf.create_base_surf(width, height, 'menu_bg_base')
         topleft = (9, 42)
         return bg_surf, topleft
@@ -135,14 +136,15 @@ class TextConfirmState(MapState):
         self.orientation = 'vertical'
         self.menu = menus.Choice(None, options_list, 'center', None)
         self.bg_surf, self.topleft = self.create_bg_surf()
-        self.menu.topleft = (self.topleft[0], self.topleft[1] + FONT['text'].height)
+        self.menu.topleft = (self.topleft[0], self.topleft[1] + get_font('ui_choice', 'text').height)
 
     def create_bg_surf(self):
-        width_of_header = FONT['text'].width(self.header) + 16
+        header_font = get_font('ui_choice', 'text')
+        width_of_header = header_font.width(self.header) + 16
         menu_width = self.menu.get_menu_width()
         width = max(width_of_header, menu_width)
-        menu_height = self.menu.get_menu_height() if self.orientation == 'vertical' else FONT['text'].height + 8
-        height = menu_height + FONT['text'].height
+        menu_height = self.menu.get_menu_height() if self.orientation == 'vertical' else header_font.height + 8
+        height = menu_height + header_font.height
         bg_surf = base_surf.create_base_surf(width, height, 'menu_bg_base')
         topleft = (WINWIDTH//2 - width//2, WINHEIGHT//2 - height//2)
         return bg_surf, topleft
@@ -177,7 +179,7 @@ class TextConfirmState(MapState):
 
     def draw(self, surf):
         surf.blit(self.bg_surf, self.topleft)
-        FONT['text'].blit(self.header, surf, (self.topleft[0] + 4, self.topleft[1] + 4))
+        get_font('ui_choice', 'text').blit(self.header, surf, (self.topleft[0] + 4, self.topleft[1] + 4))
 
         # Place Menu on background
         self.menu.draw(surf)

@@ -24,7 +24,7 @@ class ItemOptionUtils():
             surf.blit(icon, (x + 2, y))
 
     @staticmethod
-    def draw_without_uses(surf, x, y, item: ItemObject, font: NID, color: NID, width: int,
+    def draw_without_uses(surf, x, y, item: ItemObject, font: NID, color: Optional[NID], width: int,
                           align: HAlignment = HAlignment.LEFT, disp_text: Optional[str] = None):
         display_text = disp_text or item.name
         if text_width(font, display_text) > width - 20:
@@ -40,7 +40,7 @@ class ItemOptionUtils():
         render_text(surf, [font], [display_text], [color], blit_loc, align)
 
     @staticmethod
-    def draw_with_uses(surf, x, y, item: ItemObject, font: NID, color: NID, uses_color: NID,
+    def draw_with_uses(surf, x, y, item: ItemObject, font: NID, color: Optional[NID], uses_color: NID,
                        width: int, align: HAlignment = HAlignment.LEFT,
                        disp_text: Optional[str] = None):
         display_text = disp_text or item.name
@@ -72,7 +72,7 @@ class ItemOptionUtils():
                     uses_color], uses_loc, HAlignment.RIGHT)
 
     @staticmethod
-    def draw_with_full_uses(surf, x, y, item: ItemObject, font: NID, color: NID, uses_color: NID,
+    def draw_with_full_uses(surf, x, y, item: ItemObject, font: NID, color: Optional[NID], uses_color: NID,
                             width: int, align: HAlignment = HAlignment.LEFT,
                             disp_text: Optional[str] = None):
         main_font = font
@@ -120,7 +120,7 @@ class ItemOptionUtils():
 
     @staticmethod
     def draw_with_custom_uses(surf, x, y, item: ItemObject, custom_uses: UsesDisplayConfig,
-                            font: NID, color: NID, uses_color: NID, width: int,
+                            font: NID, color: Optional[NID], uses_color: NID, width: int,
                             align: HAlignment = HAlignment.LEFT, disp_text: Optional[str] = None):
         main_font = font
         display_text = disp_text or item.name
@@ -158,7 +158,7 @@ class ItemOptionUtils():
 
 class BasicItemOption(BaseOption[Optional[ItemObject]]):
     def __init__(self, idx: int, item: Optional[ItemObject] = None, display_value: str | None = None,  width: int = 0,
-                 height: int = 0, ignore: bool = False, font: NID = 'text', text_color: Optional[NID] = None,
+                 height: int = 0, ignore: bool = False, font: NID = 'ui_choice', text_color: Optional[NID] = None,
                  align: HAlignment = HAlignment.LEFT, mode: ItemOptionModes = ItemOptionModes.NO_USES):
         super().__init__(idx, item, display_value, width, height, ignore)
 
@@ -175,7 +175,7 @@ class BasicItemOption(BaseOption[Optional[ItemObject]]):
 
     @classmethod
     def from_nid(cls, idx, item_nid: NID, display_value: str | None = None, width: int = 0,
-                 height: int = 0, ignore: bool = False, font: NID = 'text', text_color: Optional[NID] = None,
+                 height: int = 0, ignore: bool = False, font: NID = 'ui_choice', text_color: Optional[NID] = None,
                  align: HAlignment = HAlignment.LEFT, mode: ItemOptionModes = ItemOptionModes.NO_USES):
         item_prefab = DB.items.get(item_nid, None)
         if not item_prefab:
@@ -185,7 +185,7 @@ class BasicItemOption(BaseOption[Optional[ItemObject]]):
 
     @classmethod
     def from_uid(cls, idx, item_uid: int, display_value: str | None = None, width: int = 0,
-                 height: int = 0, ignore: bool = False, font: NID = 'text', text_color: Optional[NID] = None,
+                 height: int = 0, ignore: bool = False, font: NID = 'ui_choice', text_color: Optional[NID] = None,
                  align: HAlignment = HAlignment.LEFT, mode: ItemOptionModes = ItemOptionModes.NO_USES):
         item_object = game.item_registry.get(item_uid)
         if not item_object:
@@ -194,13 +194,13 @@ class BasicItemOption(BaseOption[Optional[ItemObject]]):
 
     @classmethod
     def from_item(cls, idx, value: ItemObject, display_value: str | None = None, width: int = 0,
-                  height: int = 0, ignore: bool = False, font: NID = 'text', text_color: Optional[NID] = None,
+                  height: int = 0, ignore: bool = False, font: NID = 'ui_choice', text_color: Optional[NID] = None,
                   align: HAlignment = HAlignment.LEFT, mode: ItemOptionModes = ItemOptionModes.NO_USES):
         return cls(idx, value, display_value, width, height, ignore, font, text_color, align, mode)
 
     @classmethod
     def empty_option(cls, idx, display_value: str | None = "None", width: int = 0,
-                     height: int = 0, ignore: bool = False, font: NID = 'text', text_color: Optional[NID] = None,
+                     height: int = 0, ignore: bool = False, font: NID = 'ui_choice', text_color: Optional[NID] = None,
                      align: HAlignment = HAlignment.LEFT, mode: ItemOptionModes = ItemOptionModes.NO_USES):
         return cls(idx, None, display_value, width, height, ignore, font, text_color, align, mode)
 
@@ -254,26 +254,27 @@ class BasicItemOption(BaseOption[Optional[ItemObject]]):
 
     def draw(self, surf, x, y):
         main_color, uses_color = self.get_color()
+        draw_color = None if (main_color == 'white' and not self._color) else main_color
         if not self._value:
             blit_loc = anchor_align(x, self.width(), self._align, (5, 5)), y
-            render_text(surf, [self._font], [self._disp_value], [main_color], blit_loc, self._align)
+            render_text(surf, [self._font], [self._disp_value], [draw_color], blit_loc, self._align)
         elif self._mode == ItemOptionModes.CUSTOM:
             ItemOptionUtils.draw_with_custom_uses(surf, x, y, self._value, self._uses_config, self._font,
-                                           main_color, uses_color, self.width(), self._align, self._disp_value)
+                                           draw_color, uses_color, self.width(), self._align, self._disp_value)
         elif self._mode == ItemOptionModes.NO_USES:
             ItemOptionUtils.draw_without_uses(
-                surf, x, y, self._value, self._font, main_color, self.width(), self._align, self._disp_value)
+                surf, x, y, self._value, self._font, draw_color, self.width(), self._align, self._disp_value)
         elif self._mode == ItemOptionModes.USES:
             ItemOptionUtils.draw_with_uses(surf, x, y, self._value, self._font,
-                                           main_color, uses_color, self.width(), self._align, self._disp_value)
+                                           draw_color, uses_color, self.width(), self._align, self._disp_value)
         elif self._mode == ItemOptionModes.FULL_USES:
             ItemOptionUtils.draw_with_full_uses(
-                surf, x, y, self._value, self._font, main_color, uses_color, self.width(), self._align, self._disp_value)
+                surf, x, y, self._value, self._font, draw_color, uses_color, self.width(), self._align, self._disp_value)
 
 
 class BasicSkillOption(BaseOption[SkillObject]):
     def __init__(self, idx: int, skill: SkillObject, display_value: str | None = None,  width: int = 0,
-                 height: int = 0, ignore: bool = False, font: NID = 'text', text_color: Optional[NID] = None,
+                 height: int = 0, ignore: bool = False, font: NID = 'ui_choice', text_color: Optional[NID] = None,
                  align: HAlignment = HAlignment.LEFT):
         super().__init__(idx, skill, display_value, width, height, ignore)
         self._disp_value = text_funcs.translate(
@@ -284,7 +285,7 @@ class BasicSkillOption(BaseOption[SkillObject]):
 
     @classmethod
     def from_nid(cls, idx, skill_nid: NID, display_value: str | None = None, width: int = 0,
-                 height: int = 0, ignore: bool = False, font: NID = 'text', text_color: Optional[NID] = None,
+                 height: int = 0, ignore: bool = False, font: NID = 'ui_choice', text_color: Optional[NID] = None,
                  align: HAlignment = HAlignment.LEFT):
         skill_prefab = DB.skills.get(skill_nid, None)
         if not skill_prefab:
@@ -294,7 +295,7 @@ class BasicSkillOption(BaseOption[SkillObject]):
 
     @classmethod
     def from_uid(cls, idx, skill_uid: int, display_value: str | None = None, width: int = 0,
-                 height: int = 0, ignore: bool = False, font: NID = 'text', text_color: Optional[NID] = None,
+                 height: int = 0, ignore: bool = False, font: NID = 'ui_choice', text_color: Optional[NID] = None,
                  align: HAlignment = HAlignment.LEFT):
         skill_object = game.skill_registry.get(skill_uid)
         if not skill_object:
@@ -303,7 +304,7 @@ class BasicSkillOption(BaseOption[SkillObject]):
 
     @classmethod
     def from_skill(cls, idx, value: SkillObject, display_value: str | None = None, width: int = 0,
-                   height: int = 0, ignore: bool = False, font: NID = 'text', text_color: Optional[NID] = None,
+                   height: int = 0, ignore: bool = False, font: NID = 'ui_choice', text_color: Optional[NID] = None,
                    align: HAlignment = HAlignment.LEFT):
         return cls(idx, value, display_value, width, height, ignore, font, text_color, align)
 
@@ -317,7 +318,7 @@ class BasicSkillOption(BaseOption[SkillObject]):
     def get_color(self):
         if self.get_ignore():
             return 'grey'
-        return 'white'
+        return self._color
 
     def get_help_box(self):
         if not self._help_box:
@@ -335,6 +336,7 @@ class BasicSkillOption(BaseOption[SkillObject]):
         icon = icons.get_icon(self._value)
         display_text = self._disp_value or self._value.name
         font = self._font
+        color = self.get_color()
         if text_width(font, display_text) > self.width() - 20:
             font = 'narrow'
         blit_loc = anchor_align(x, self.width(), self._align, (20, 5)), y
@@ -346,13 +348,12 @@ class BasicSkillOption(BaseOption[SkillObject]):
                 surf.blit(icon, (blit_loc[0] - 20 - text_width(font, display_text) // 2 + 2, y))
             else:
                 surf.blit(icon, (x + 2, y))
-        color = self.get_color()
         render_text(surf, [font], [display_text], [color], blit_loc, self._align)
 
 
 class BasicIconOption(BaseOption[str]):
     def __init__(self, idx: int, value: str, icon_name: str, width: int = 0,
-                 height: int = 0, ignore: bool = False, font: NID = 'text', text_color: Optional[NID] = None,
+                 height: int = 0, ignore: bool = False, font: NID = 'ui_choice', text_color: Optional[NID] = None,
                  align: HAlignment = HAlignment.LEFT):
         super().__init__(idx, value, value, width, height, ignore)
         self._disp_value = text_funcs.translate(value)
@@ -372,12 +373,13 @@ class BasicIconOption(BaseOption[str]):
     def get_color(self):
         if self.get_ignore():
             return 'grey'
-        return 'white'
+        return self._color
 
     def draw(self, surf, x, y):
         icon = icons.get_icon_by_name(self._icon_name)
         display_text = self._value
         font = self._font
+        color = self.get_color()
         if text_width(font, display_text) > self.width() - 20:
             font = 'narrow'
         blit_loc = anchor_align(x, self.width(), self._align, (20, 5)), y
@@ -389,5 +391,4 @@ class BasicIconOption(BaseOption[str]):
                 surf.blit(icon, (blit_loc[0] - 20 - text_width(font, display_text) // 2 + 2, y))
             else:
                 surf.blit(icon, (x + 2, y))
-        color = self.get_color()
         render_text(surf, [font], [display_text], [color], blit_loc, self._align)

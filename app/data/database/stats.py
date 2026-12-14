@@ -19,7 +19,7 @@ class StatPrefab(Prefab):
     
     growth_colors: bool = False
     colored_stat: bool = False
-    stat_color: str = "new-white"
+    stat_color: str = "yellow"
     hidden_stat: bool = False
 
     def __repr__(self) -> str:
@@ -29,7 +29,7 @@ class StatPrefab(Prefab):
         if name == 'position' and not value:
             return 'left'
         if name == 'stat_color' and not value:
-            return 'new-white'
+            return 'yellow'
         if name == 'colored_stat' and value is None:
             return False
         return value

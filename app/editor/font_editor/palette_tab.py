@@ -1,13 +1,17 @@
+import copy
+import logging
 import os
 from typing import Dict, List, Optional, Tuple
+
+import pygame
 
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QGroupBox,
     QLabel, QPushButton, QListWidget, QListWidgetItem, QLineEdit,
-    QColorDialog, QMessageBox, QInputDialog, QScrollArea, QMenu, QSpinBox,
+    QMessageBox, QInputDialog, QScrollArea, QMenu, QSpinBox,
     QFrame
 )
-from PyQt5.QtCore import Qt, pyqtSignal
+from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QColor, QImage, QPixmap
 
 from app.data.resources.resources import RESOURCES
@@ -15,6 +19,8 @@ from app.data.resources.fonts import (
     Color4, DEFAULT_UI_PALETTES, DEFAULT_DIALOGUE_PALETTES,
     adapt_palette_to_font
 )
+from app.editor.edit_history import HISTORY
+from app.editor.font_editor.font_model import seed_default_palette
 from app.engine.bmpfont import BmpFont
 from app.engine import engine, image_mods
 from app.extensions.custom_gui import ComboBox
@@ -76,13 +82,12 @@ class PaletteListWidget(QListWidget):
 
 class PaletteEditorWidget(QWidget):
     """Global Font Palette Management and Editor Tab."""
-    palettes_updated = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.window = parent
         self._current_profile_key: str = 'ui_3color'
         self._current_palette_name: Optional[str] = None
-        self._updating_inputs: bool = False
         self._bmp_cache: Dict[str, Optional[BmpFont]] = {}
 
         main_layout = QHBoxLayout()
@@ -102,7 +107,7 @@ class PaletteEditorWidget(QWidget):
         profile_row = QHBoxLayout()
         profile_row.addWidget(QLabel("Profile:"))
         self.profile_combo = ComboBox()
-        for pkey, plabel, pdesc in PALETTE_PROFILES_META:
+        for pkey, plabel, _ in PALETTE_PROFILES_META:
             self.profile_combo.addItem(plabel, pkey)
         self.profile_combo.currentIndexChanged.connect(self._on_profile_changed)
         profile_row.addWidget(self.profile_combo, 1)
@@ -216,51 +221,50 @@ class PaletteEditorWidget(QWidget):
 
         self.refresh_all()
 
-    @classmethod
-    def create(cls, parent=None, db=None, res=None):
-        return cls(parent)
-
-    def windowTitle(self) -> str:
-        return "Palettes"
-
     def reset(self):
         self.refresh_all()
 
     def refresh_all(self):
-        self._update_compatible_fonts()
-        self._populate_palette_list()
+        self._bmp_cache.clear()
+        self._update_compatible_fonts(update_preview=False)
+        self._populate_palette_list(select_name=self._current_palette_name)
 
-    def _get_active_profile_palettes(self) -> Dict[str, List[Color4]]:
-        profiles = getattr(RESOURCES.fonts, 'palette_profiles', None)
+    def _get_active_profile_palettes(self, create_missing: bool = False) -> Dict[str, List[Color4]]:
+        profiles = RESOURCES.fonts.palette_profiles
         if not profiles:
-            RESOURCES.fonts.palette_profiles = {
+            if not create_missing:
+                if self._current_profile_key == 'dialogue_2color':
+                    return DEFAULT_DIALOGUE_PALETTES
+                elif self._current_profile_key == 'ui_3color':
+                    return DEFAULT_UI_PALETTES
+                return {}
+            RESOURCES.fonts.palette_profiles.update({
                 'ui_3color': {k: list(v) for k, v in DEFAULT_UI_PALETTES.items()},
                 'dialogue_2color': {k: list(v) for k, v in DEFAULT_DIALOGUE_PALETTES.items()},
                 'custom': {},
-            }
+            })
             profiles = RESOURCES.fonts.palette_profiles
         if self._current_profile_key not in profiles:
+            if not create_missing:
+                return {}
             profiles[self._current_profile_key] = {}
         return profiles[self._current_profile_key]
 
     def _on_profile_changed(self, idx: int):
         self._current_profile_key = self.profile_combo.currentData() or 'ui_3color'
-        if hasattr(self, 'twin_btn'):
-            if self._current_profile_key == 'ui_3color':
-                self.twin_btn.setText("Convert to Dialogue")
-            elif self._current_profile_key == 'dialogue_2color':
-                self.twin_btn.setText("Convert to UI")
-            else:
-                self.twin_btn.setText("Generate Twin")
-        self._update_compatible_fonts()
+        if self._current_profile_key == 'ui_3color':
+            self.twin_btn.setText("Convert to Dialogue")
+        elif self._current_profile_key == 'dialogue_2color':
+            self.twin_btn.setText("Convert to UI")
+        else:
+            self.twin_btn.setText("Generate Twin")
+        self._update_compatible_fonts(update_preview=False)
         self._populate_palette_list()
 
     def _on_preview_font_changed(self, idx: int):
         self._update_palette_preview()
 
-    def _update_compatible_fonts(self):
-        if not hasattr(self, 'preview_font_combo'):
-            return
+    def _update_compatible_fonts(self, update_preview: bool = True):
         self.preview_font_combo.blockSignals(True)
         cur_text = self.preview_font_combo.currentText()
         self.preview_font_combo.clear()
@@ -293,7 +297,8 @@ class PaletteEditorWidget(QWidget):
                         break
 
         self.preview_font_combo.blockSignals(False)
-        self._update_palette_preview()
+        if update_preview:
+            self._update_palette_preview()
 
     def _get_bmp(self, font_nid: str):
         if font_nid not in self._bmp_cache:
@@ -301,15 +306,22 @@ class PaletteEditorWidget(QWidget):
             if font_prefab and font_prefab.image_path() and os.path.exists(font_prefab.image_path()):
                 try:
                     self._bmp_cache[font_nid] = BmpFont(font_prefab, headless=True)
-                except Exception:
+                except (KeyError, ValueError, OSError, pygame.error) as e:
+                    logging.warning("Could not build preview font for %s: %s", font_nid, e)
                     self._bmp_cache[font_nid] = None
             else:
                 self._bmp_cache[font_nid] = None
         return self._bmp_cache[font_nid]
 
     def _update_palette_preview(self):
-        if not hasattr(self, 'preview_display_lbl') or not hasattr(self, 'preview_font_combo'):
-            return
+        if self._current_profile_key == 'dialogue_2color':
+            self.preview_display_lbl.setStyleSheet(
+                "background-color: #E0E0D8; border: 1px solid #999; border-radius: 6px; padding: 4px 10px;"
+            )
+        else:
+            self.preview_display_lbl.setStyleSheet(
+                "background-color: #141c2b; border: 1px solid #283854; border-radius: 6px; padding: 4px 10px;"
+            )
 
         font_nid = self.preview_font_combo.currentText()
         palettes = self._get_active_profile_palettes()
@@ -319,9 +331,7 @@ class PaletteEditorWidget(QWidget):
             return
 
         current_colors = palettes[self._current_palette_name]
-        sample_text = self.preview_text_edit.text() if hasattr(self, 'preview_text_edit') else "Preview 123"
-        if not sample_text:
-            sample_text = "Preview 123"
+        sample_text = self.preview_text_edit.text() or "Preview 123"
 
         font_prefab = RESOURCES.fonts.get(font_nid)
         bmp = self._get_bmp(font_nid) if font_nid else None
@@ -332,7 +342,6 @@ class PaletteEditorWidget(QWidget):
             return
 
         try:
-            import pygame
             temp_key = "__temp_preview_palette__"
 
             # Base colors and surface from the font sheet
@@ -347,27 +356,33 @@ class PaletteEditorWidget(QWidget):
                 palette_map = {orig: new for orig, new in zip(map(tuple, base_palette), map(tuple, adapted_colors))}
                 custom_surf = image_mods.color_convert_alpha(base_surf.copy(), palette_map)
                 bmp.surfaces[temp_key] = custom_surf
-                # Invalidate cached glyphs for the temp palette
+
+            # Use a shallow copy of Font so fallback_ttf sees temp_key without mutating live RESOURCES.fonts
+            preview_font_info = copy.copy(font_prefab)
+            preview_font_info.palettes = {
+                **font_prefab.palettes,
+                temp_key: [tuple(c) for c in adapted_colors],
+            }
+            orig_font_info = bmp.font_info
+            bmp.font_info = preview_font_info
+            try:
+                w = max(bmp.width(sample_text), 1) + 12
+                h = bmp.height + 6
+                surf = pygame.Surface((w, h), pygame.SRCALPHA, 32)
+                bmp.blit(sample_text, surf, (2, 2), color=temp_key)
+            finally:
+                bmp.font_info = orig_font_info
+                bmp.surfaces.pop(temp_key, None)
                 bmp._chars = {k: v for k, v in bmp._chars.items() if k[1] != temp_key}
                 bmp._stacked_chars = {k: v for k, v in bmp._stacked_chars.items() if k[1] != temp_key}
-            else:
-                font_prefab.palettes[temp_key] = [tuple(c) for c in adapted_colors]
-
-            w = max(bmp.width(sample_text), 1) + 12
-            h = bmp.height + 6
-            surf = pygame.Surface((w, h), pygame.SRCALPHA, 32)
-            bmp.blit(sample_text, surf, (2, 2), color=temp_key)
-
-            # Cleanup temp allocations
-            bmp.surfaces.pop(temp_key, None)
-            font_prefab.palettes.pop(temp_key, None)
 
             raw = engine.surf_to_raw(surf, 'RGBA')
             img = QImage(raw, w, h, QImage.Format_RGBA8888)
             pix = QPixmap.fromImage(img)
             scaled = pix.scaled(w * 2, h * 2, Qt.KeepAspectRatio, Qt.FastTransformation)
             self.preview_display_lbl.setPixmap(scaled)
-        except Exception:
+        except (KeyError, ValueError, OSError, pygame.error) as e:
+            logging.warning("Error rendering palette preview: %s", e)
             self.preview_display_lbl.clear()
             self.preview_display_lbl.setText("  (Error rendering preview)")
 
@@ -416,6 +431,7 @@ class PaletteEditorWidget(QWidget):
 
         selected_item = self.palette_list.itemAt(pos)
         if selected_item:
+            self.palette_list.setCurrentItem(selected_item)
             dup_act = menu.addAction("Duplicate")
             dup_act.triggered.connect(self._duplicate_palette)
 
@@ -434,28 +450,37 @@ class PaletteEditorWidget(QWidget):
             if self._current_palette_name:
                 self.name_edit.setText(self._current_palette_name)
             return
-        palettes = self._get_active_profile_palettes()
-        if new_name in palettes:
+        existing = self._get_active_profile_palettes(create_missing=False)
+        if new_name in existing:
             QMessageBox.warning(self, "Duplicate Name", f"A palette named '{new_name}' already exists in this profile.")
             self.name_edit.setText(self._current_palette_name)
             return
-
-        palettes[new_name] = palettes.pop(self._current_palette_name)
+        old_name = self._current_palette_name
+        if old_name not in existing:
+            return
+        palettes = self._get_active_profile_palettes(create_missing=True)
+        if old_name not in palettes:
+            return
+        palettes[new_name] = palettes.pop(old_name)
         self._current_palette_name = new_name
-        self._save_palettes_to_project()
+        self._record_palette_change(f"Rename global palette '{old_name}'")
         self._populate_palette_list(select_name=new_name)
 
     def _rebuild_swatches(self):
         # Clear previous widgets
         while self._swatch_layout.count():
             item = self._swatch_layout.takeAt(0)
-            if item.widget():
-                item.widget().setParent(None)
+            w = item.widget()
+            if w:
+                w.setParent(None)
+                w.deleteLater()
             elif item.layout():
                 while item.layout().count():
                     sub_item = item.layout().takeAt(0)
-                    if sub_item.widget():
-                        sub_item.widget().setParent(None)
+                    sw = sub_item.widget()
+                    if sw:
+                        sw.setParent(None)
+                        sw.deleteLater()
 
         palettes = self._get_active_profile_palettes()
         if not self._current_palette_name or self._current_palette_name not in palettes:
@@ -464,6 +489,7 @@ class PaletteEditorWidget(QWidget):
             self.name_edit.setEnabled(False)
             self.name_edit.blockSignals(False)
             self._profile_badge.setText("(No palette selected)")
+            self._update_palette_preview()
             return
 
         self.name_edit.setEnabled(True)
@@ -499,10 +525,6 @@ class PaletteEditorWidget(QWidget):
         for idx, color in enumerate(colors):
             card = QFrame()
             card.setFrameShape(QFrame.StyledPanel)
-            card.setStyleSheet(
-                "QFrame { background-color: #2b2b30; border: 1px solid #3c3c44; border-radius: 6px; padding: 4px; }"
-                "QLabel { border: none; background: transparent; }"
-            )
             row_layout = QHBoxLayout(card)
             row_layout.setContentsMargins(8, 4, 8, 4)
             row_layout.setSpacing(10)
@@ -513,13 +535,13 @@ class PaletteEditorWidget(QWidget):
             # Slot badge
             slot_lbl = QLabel(f"#{idx}")
             slot_lbl.setFixedWidth(24)
-            slot_lbl.setStyleSheet("font-weight: bold; color: #a0a0b0; font-size: 11px;")
+            slot_lbl.setStyleSheet("font-weight: bold; font-size: 11px;")
 
             # Role badge
             hint = role_hints[idx] if idx < len(role_hints) else f"Slot {idx}"
             role_lbl = QLabel(hint)
             role_lbl.setFixedWidth(115)
-            role_lbl.setStyleSheet("font-weight: 500; color: #e0e0e0;")
+            role_lbl.setStyleSheet("font-weight: 500;")
 
             # Color Picker Swatch (32x32)
             btn = AlphaColorIcon(QColor(r, g, b, a), self)
@@ -573,7 +595,7 @@ class PaletteEditorWidget(QWidget):
 
             def make_color_handlers(i=idx, b_widget=btn, h_widget=hex_edit, rs=r_spin, gs=g_spin, bs=b_spin, as_s=a_spin):
                 def on_color_icon_changed(nc: QColor):
-                    pal = self._get_active_profile_palettes()
+                    pal = self._get_active_profile_palettes(create_missing=True)
                     if not self._current_palette_name or i >= len(pal.get(self._current_palette_name, [])):
                         return
                     new_tuple = (nc.red(), nc.green(), nc.blue(), nc.alpha())
@@ -593,7 +615,7 @@ class PaletteEditorWidget(QWidget):
                     bs.blockSignals(False)
                     as_s.blockSignals(False)
                     h_widget.blockSignals(False)
-                    self._save_palettes_to_project()
+                    self._record_palette_change("Edit global palette color")
                     self._update_palette_preview()
 
                 def on_hex_changed(text):
@@ -601,7 +623,7 @@ class PaletteEditorWidget(QWidget):
                     parsed = hex_to_color(clean_text)
                     if not parsed:
                         return
-                    pal = self._get_active_profile_palettes()
+                    pal = self._get_active_profile_palettes(create_missing=True)
                     if not self._current_palette_name or i >= len(pal.get(self._current_palette_name, [])):
                         return
                     pal[self._current_palette_name][i] = parsed
@@ -620,11 +642,11 @@ class PaletteEditorWidget(QWidget):
                     gs.blockSignals(False)
                     bs.blockSignals(False)
                     as_s.blockSignals(False)
-                    self._save_palettes_to_project()
+                    self._record_palette_change(commit=False)
                     self._update_palette_preview()
 
                 def on_spin_changed():
-                    pal = self._get_active_profile_palettes()
+                    pal = self._get_active_profile_palettes(create_missing=True)
                     if not self._current_palette_name or i >= len(pal.get(self._current_palette_name, [])):
                         return
                     new_tuple = (rs.value(), gs.value(), bs.value(), as_s.value())
@@ -635,15 +657,34 @@ class PaletteEditorWidget(QWidget):
                     h_widget.blockSignals(True)
                     h_widget.setText(color_to_hex(*new_tuple).lstrip('#'))
                     h_widget.blockSignals(False)
-                    self._save_palettes_to_project()
+                    self._record_palette_change(commit=False)
                     self._update_palette_preview()
 
+                def on_hex_finished():
+                    pal = self._get_active_profile_palettes(create_missing=False)
+                    cur_list = pal.get(self._current_palette_name, []) if self._current_palette_name else []
+                    if i < len(cur_list):
+                        stored = cur_list[i]
+                        a_val = stored[3] if len(stored) > 3 else 255
+                        h_widget.blockSignals(True)
+                        h_widget.setText(color_to_hex(stored[0], stored[1], stored[2], a_val).lstrip('#'))
+                        h_widget.blockSignals(False)
+                    self._record_palette_change("Edit global palette color")
+
+                def on_spin_finished():
+                    self._record_palette_change("Edit global palette color")
+
                 b_widget.colorChanged.connect(on_color_icon_changed)
-                h_widget.textEdited.connect(on_hex_changed)
+                h_widget.textChanged.connect(on_hex_changed)
+                h_widget.editingFinished.connect(on_hex_finished)
                 rs.valueChanged.connect(on_spin_changed)
                 gs.valueChanged.connect(on_spin_changed)
                 bs.valueChanged.connect(on_spin_changed)
                 as_s.valueChanged.connect(on_spin_changed)
+                rs.editingFinished.connect(on_spin_finished)
+                gs.editingFinished.connect(on_spin_finished)
+                bs.editingFinished.connect(on_spin_finished)
+                as_s.editingFinished.connect(on_spin_finished)
 
             make_color_handlers()
 
@@ -663,11 +704,12 @@ class PaletteEditorWidget(QWidget):
         if not ok or not name.strip():
             return
         name = name.strip()
-        palettes = self._get_active_profile_palettes()
-        if name in palettes:
+        existing = self._get_active_profile_palettes(create_missing=False)
+        if name in existing:
             QMessageBox.warning(self, "Duplicate Name", f"A palette named '{name}' already exists in this profile.")
             return
 
+        palettes = self._get_active_profile_palettes(create_missing=True)
         ref_colors = palettes.get(self._current_palette_name)
         if not ref_colors:
             if self._current_profile_key == 'dialogue_2color':
@@ -676,7 +718,7 @@ class PaletteEditorWidget(QWidget):
                 ref_colors = DEFAULT_UI_PALETTES.get('blue', [(192, 248, 248, 255), (24, 24, 88, 255), (80, 112, 248, 255)])
 
         palettes[name] = [tuple(c) for c in ref_colors]
-        self._save_palettes_to_project()
+        self._record_palette_change(f"Add global palette '{name}'")
         self._populate_palette_list(select_name=name)
 
     def _delete_palette(self):
@@ -689,15 +731,16 @@ class PaletteEditorWidget(QWidget):
         )
         if confirm != QMessageBox.Yes:
             return
-        palettes = self._get_active_profile_palettes()
-        palettes.pop(self._current_palette_name, None)
-        self._save_palettes_to_project()
+        deleted_name = self._current_palette_name
+        palettes = self._get_active_profile_palettes(create_missing=True)
+        palettes.pop(deleted_name, None)
+        self._record_palette_change(f"Delete global palette '{deleted_name}'")
         self._populate_palette_list()
 
     def _duplicate_palette(self):
         if not self._current_palette_name:
             return
-        palettes = self._get_active_profile_palettes()
+        palettes = self._get_active_profile_palettes(create_missing=True)
         src_colors = palettes.get(self._current_palette_name, [])
         new_name = f"{self._current_palette_name}_copy"
         counter = 1
@@ -706,7 +749,7 @@ class PaletteEditorWidget(QWidget):
             counter += 1
 
         palettes[new_name] = [tuple(c) for c in src_colors]
-        self._save_palettes_to_project()
+        self._record_palette_change(f"Duplicate global palette '{self._current_palette_name}'")
         self._populate_palette_list(select_name=new_name)
 
     def _rename_palette(self):
@@ -718,42 +761,48 @@ class PaletteEditorWidget(QWidget):
         if not ok or not new_name.strip() or new_name.strip() == old_name:
             return
         new_name = new_name.strip()
-        palettes = self._get_active_profile_palettes()
-        if new_name in palettes:
+        existing = self._get_active_profile_palettes(create_missing=False)
+        if new_name in existing:
             QMessageBox.warning(self, "Duplicate Name", f"A palette named '{new_name}' already exists in this profile.")
+            return
+        if old_name not in existing:
+            return
+        palettes = self._get_active_profile_palettes(create_missing=True)
+        if old_name not in palettes:
             return
         palettes[new_name] = palettes.pop(old_name)
         self._current_palette_name = new_name
-        self._save_palettes_to_project()
+        self._record_palette_change(f"Rename global palette '{old_name}'")
         self._populate_palette_list(select_name=new_name)
 
     def _add_swatch_color(self):
-        palettes = self._get_active_profile_palettes()
-        if not self._current_palette_name or self._current_palette_name not in palettes:
+        existing = self._get_active_profile_palettes(create_missing=False)
+        if not self._current_palette_name or self._current_palette_name not in existing:
             return
+        palettes = self._get_active_profile_palettes(create_missing=True)
         colors = palettes[self._current_palette_name]
         last_color = colors[-1] if colors else (128, 128, 128, 255)
         colors.append(last_color)
-        self._save_palettes_to_project()
+        self._record_palette_change("Add global palette color slot")
         self._rebuild_swatches()
 
     def _del_swatch_color(self):
-        palettes = self._get_active_profile_palettes()
-        if not self._current_palette_name or self._current_palette_name not in palettes:
+        existing = self._get_active_profile_palettes(create_missing=False)
+        if not self._current_palette_name or self._current_palette_name not in existing:
             return
-        colors = palettes[self._current_palette_name]
-        if len(colors) <= 1:
+        if len(existing[self._current_palette_name]) <= 1:
             QMessageBox.information(self, "Notice", "A palette must have at least one color slot.")
             return
-        colors.pop()
-        self._save_palettes_to_project()
+        palettes = self._get_active_profile_palettes(create_missing=True)
+        palettes[self._current_palette_name].pop()
+        self._record_palette_change("Remove global palette color slot")
         self._rebuild_swatches()
 
     def _generate_twin_profile(self):
         """Generates a dialogue counterpart from UI palette or a UI counterpart from dialogue palette."""
         if not self._current_palette_name:
             return
-        cur_colors = self._get_active_profile_palettes().get(self._current_palette_name)
+        cur_colors = self._get_active_profile_palettes(create_missing=False).get(self._current_palette_name)
         if not cur_colors:
             return
 
@@ -776,11 +825,11 @@ class PaletteEditorWidget(QWidget):
             target_profile = 'ui_3color'
             msg_target = "UI & Menus (3 Colors)"
 
-        target_dict = getattr(RESOURCES.fonts, 'palette_profiles', {}).get(target_profile)
-        if target_dict is None:
-            return
+        # Ensure standard profiles exist before adding the twin
+        self._get_active_profile_palettes(create_missing=True)
+        target_dict = RESOURCES.fonts.palette_profiles.setdefault(target_profile, {})
         target_dict[self._current_palette_name] = twin
-        self._save_palettes_to_project()
+        self._record_palette_change(f"Generate twin palette '{self._current_palette_name}'")
 
         QMessageBox.information(
             self, "Twin Profile Created",
@@ -795,13 +844,13 @@ class PaletteEditorWidget(QWidget):
         )
         if confirm != QMessageBox.Yes:
             return
-        RESOURCES.fonts.palette_profiles = {
+        RESOURCES.fonts.palette_profiles.clear()
+        RESOURCES.fonts.palette_profiles.update({
             'ui_3color': {k: list(v) for k, v in DEFAULT_UI_PALETTES.items()},
             'dialogue_2color': {k: list(v) for k, v in DEFAULT_DIALOGUE_PALETTES.items()},
             'custom': {},
-        }
-        RESOURCES.fonts.global_palettes = RESOURCES.fonts.palette_profiles['ui_3color']
-        self._save_palettes_to_project()
+        })
+        self._record_palette_change("Reset global font palettes")
         self._populate_palette_list()
 
     def _apply_current_to_all_fonts(self):
@@ -812,43 +861,50 @@ class PaletteEditorWidget(QWidget):
         if not pal_colors:
             return
 
+        opposite_profile = (
+            'dialogue_2color' if self._current_profile_key == 'ui_3color'
+            else ('ui_3color' if self._current_profile_key == 'dialogue_2color' else None)
+        )
         count = 0
-        for f in RESOURCES.fonts:
-            base_nid = f.base_palette_nid
-            base_palette = f.palettes.get(base_nid) if base_nid else None
-            target_count = len(base_palette) if base_palette else len(pal_colors)
-            f.palettes[self._current_palette_name] = adapt_palette_to_font(pal_colors, target_count)
-            count += 1
+        with HISTORY.change_set(f"Apply palette '{self._current_palette_name}' to all fonts", origin=self.window), \
+                HISTORY.modifying([(f, RESOURCES.fonts) for f in RESOURCES.fonts]):
+            for f in RESOURCES.fonts:
+                seed_default_palette(f)
+                base_nid = f.base_palette_nid
+                if self._current_palette_name == base_nid:
+                    continue
+                if opposite_profile and RESOURCES.fonts.get_profile_for_font(f) == opposite_profile:
+                    continue
+                base_palette = f.palettes.get(base_nid) if base_nid else None
+                if not base_palette:
+                    continue
+                f.palettes[self._current_palette_name] = adapt_palette_to_font(pal_colors, len(base_palette))
+                count += 1
 
-        self._save_all_project_resources()
+        self._bmp_cache.clear()
+        self._update_palette_preview()
         QMessageBox.information(
             self, "Applied Everywhere",
-            f"Palette '{self._current_palette_name}' was applied to all {count} fonts in the project."
+            f"Palette '{self._current_palette_name}' was applied to {count} compatible fonts in the project."
         )
 
     def _sync_all_palettes_to_all_fonts(self):
-        profiles = getattr(RESOURCES.fonts, 'palette_profiles', {})
+        profiles = RESOURCES.fonts.palette_profiles
         if not profiles:
             return
-        for f in RESOURCES.fonts:
-            RESOURCES.fonts.inherit_global_palettes(f, overwrite=True)
+        with HISTORY.change_set("Synchronize all font palettes", origin=self.window), \
+                HISTORY.modifying([(f, RESOURCES.fonts) for f in RESOURCES.fonts]):
+            for f in RESOURCES.fonts:
+                seed_default_palette(f)
+                RESOURCES.fonts.inherit_global_palettes(f, overwrite=True)
 
-        self._save_all_project_resources()
+        self._bmp_cache.clear()
+        self._update_palette_preview()
         QMessageBox.information(
             self, "Synchronization Complete",
             f"All palette profiles synchronized across all {len(RESOURCES.fonts)} project fonts!"
         )
 
-    def _save_palettes_to_project(self):
-        if hasattr(RESOURCES.fonts, 'save_palettes'):
-            RESOURCES.fonts.save_palettes()
-        self.palettes_updated.emit()
-
-    def _save_all_project_resources(self):
-        self._save_palettes_to_project()
-        if hasattr(RESOURCES.fonts, 'save_assignments'):
-            RESOURCES.fonts.save_assignments()
-
-
-# Alias for standard vanilla naming convention
-FontPaletteDatabase = PaletteEditorWidget
+    def _record_palette_change(self, label: str = "Edit global palettes", commit: bool = True):
+        if commit:
+            HISTORY.commit(label, origin=self.window)

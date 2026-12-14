@@ -29,7 +29,7 @@ class MapSpriteOptionUtils():
 
 class BasicUnitOption(BaseOption[UnitObject]):
     def __init__(self, idx: int, unit: UnitObject, display_value: str | None = None,  width: int = 0,
-                 height: int = 0, ignore: bool = False, font: NID = 'text', text_color: NID = 'white',
+                 height: int = 0, ignore: bool = False, font: NID = 'text', text_color: Optional[NID] = None,
                  align: HAlignment = HAlignment.LEFT):
         super().__init__(idx, unit, display_value, width, height, ignore)
         self._disp_value = text_funcs.translate(
@@ -40,7 +40,7 @@ class BasicUnitOption(BaseOption[UnitObject]):
 
     @classmethod
     def from_nid(cls, idx, unit_nid: NID, display_value: str | None = None, width: int = 0,
-                 height: int = 0, ignore: bool = False, font: NID = 'text', text_color: NID = 'white',
+                 height: int = 0, ignore: bool = False, font: NID = 'text', text_color: Optional[NID] = None,
                  align: HAlignment = HAlignment.LEFT):
         unit_object = game.unit_registry.get(unit_nid)
         if not unit_object: # unit is unloaded/in DB?
@@ -52,7 +52,7 @@ class BasicUnitOption(BaseOption[UnitObject]):
 
     @classmethod
     def from_unit(cls, idx, value: UnitObject, display_value: str | None = None, width: int = 0,
-                  height: int = 0, ignore: bool = False, font: NID = 'text', text_color: NID = 'white',
+                  height: int = 0, ignore: bool = False, font: NID = 'text', text_color: Optional[NID] = None,
                   align: HAlignment = HAlignment.LEFT):
         return cls(idx, value, display_value, width, height, ignore, font, text_color, align)
 
@@ -81,10 +81,10 @@ class BasicUnitOption(BaseOption[UnitObject]):
     def draw_option(self, surf, x, y, active=False, stationary=False, darkened_icon=False):
         display_text = self._disp_value or self._value.name
         font = self._font
+        color = self.get_color()
         if text_width(font, display_text) > self.width() - 20:
             font = 'narrow'
         blit_loc = anchor_align(x, self.width(), self._align, (20, 5)), y
-        color = self.get_color()
         MapSpriteOptionUtils.draw_map_sprite(
             surf, self._value.sprite, x, y, active, stationary, darkened_icon)
         render_text(surf, [font], [display_text], [color], blit_loc)
@@ -105,7 +105,7 @@ class BasicUnitOption(BaseOption[UnitObject]):
 
 class BasicKlassOption(BaseOption[str]):
     def __init__(self, idx: int, klass: str, display_value: str | None = None,  width: int = 0,
-                 height: int = 0, ignore: bool = False, font: NID = 'text', text_color: NID = 'white',
+                 height: int = 0, ignore: bool = False, font: NID = 'text', text_color: Optional[NID] = None,
                  align: HAlignment = HAlignment.LEFT):
         super().__init__(idx, klass, display_value, width, height, ignore)
         self._disp_value = text_funcs.translate(display_value or self._value)
@@ -123,7 +123,7 @@ class BasicKlassOption(BaseOption[str]):
     def get_color(self):
         if self.get_ignore():
             return 'grey'
-        return 'white'
+        return self._color
 
     @staticmethod
     def is_oversize():
@@ -139,10 +139,10 @@ class BasicKlassOption(BaseOption[str]):
     def draw_option(self, surf, x, y, active=False):
         display_text = self._disp_value or self._value
         font = self._font
+        color = self.get_color()
         if text_width(font, display_text) > self.width() - 20:
             font = 'narrow'
         blit_loc = anchor_align(x, self.width(), self._align, (20, 5)), y
-        color = self.get_color()
         # TODO find out how to get sprite from klass
         # TODO whatever, this works but is missing stuff people may want - tein
         # TODO provide interface to define color & unit variant? etc.

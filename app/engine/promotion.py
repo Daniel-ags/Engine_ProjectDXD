@@ -4,7 +4,7 @@ from app.data.database.database import DB
 from app.data.resources.resources import RESOURCES
 from app.utilities import utils
 
-from app.engine.fonts import FONT
+from app.engine.fonts import FONT, get_font
 from app.engine.sprites import SPRITES
 from app.engine.sound import get_sound_thread
 from app.engine.state import State
@@ -94,13 +94,13 @@ class PromotionChoiceState(State):
 
         # Cabeçalho Superior Centralizado da Tela 1 (Ornate com tamanho modular)
         header_text = "Choose your promotion!"
-        text_w = FONT[PROMO_FONT].width(header_text)
+        text_w = get_font(PROMO_FONT, 'text').width(header_text)
         header_w = ((text_w + 16 + 7) // 8) * 8
         header_h = 24
         self.header_surf = base_surf.create_ornate_base_surf(header_w, header_h, 'menu_bg_base', gems='all')
         off_x, off_y = 2, 4
         title_x = off_x + (header_w - text_w) // 2
-        render_text(self.header_surf, [PROMO_FONT], [header_text], ['new-white'], (title_x, off_y + 3))
+        render_text(self.header_surf, [PROMO_FONT], [header_text], [None], (title_x, off_y + 3))
         self.header_pos = ((WINWIDTH - header_w) // 2 - 2, 8 - 4)
 
         # Inicializa o gerenciador encapsulado de combate da prévia
@@ -156,36 +156,47 @@ class PromotionChoiceState(State):
         current_klass = self.class_options[self.menu.get_current_index()]
         klass = DB.classes.get(current_klass)
         text = text_funcs.translate_and_text_evaluate(klass.desc, self=klass)
-        d = dialog.Dialog(text.replace('\\n', '{br}'))
+        promo_bmp = FONT.get(PROMO_FONT)
+        if promo_bmp and (
+            (promo_bmp.font_info and promo_bmp.font_info.nid != 'text')
+            or (promo_bmp.default_color and promo_bmp.default_color != 'white')
+        ):
+            promo_font_type = PROMO_FONT
+            promo_font_color = promo_bmp.default_color
+        else:
+            promo_font_type = 'convo'
+            promo_font_color = 'white'
+        d = dialog.Dialog(
+            text.replace('\\n', '{br}'),
+            font_type=promo_font_type,
+            font_color=promo_font_color,
+            draw_cursor=False,
+        )
         d.position = (6, 112)
         d.text_width = WINWIDTH - 28
         d.width = d.text_width + 16
-        d.font_type = 'convo'
-        d.font_color = 'white'
-        d.font = FONT['convo-white']
-        d.draw_cursor_flag = False
-        d.reformat()
         return d
 
     def _create_name_card(self, klass_name):
-        title_w = FONT[PROMO_FONT].width(klass_name)
+        title_w = get_font(PROMO_FONT, 'text').width(klass_name)
         card_w = max(48, min(WINWIDTH - 16, ((title_w + 16 + 7) // 8) * 8))
         card_h = 24
         card_surf = base_surf.create_ornate_base_surf(card_w, card_h, 'menu_bg_base', gems='all')
         off_x, off_y = 2, 4
 
         title_x = off_x + (card_w - title_w) // 2
-        render_text(card_surf, [PROMO_FONT], [klass_name], ['text-yellow'], (title_x, off_y + 3))
+        render_text(card_surf, [PROMO_FONT], [klass_name], ['yellow'], (title_x, off_y + 3))
         return card_surf, card_w, card_h
 
     def _create_skills_card(self, skills, weapons=None):
         weapons = weapons or []
         title_text = "Skills & Weapons"
-        title_w = FONT[PROMO_FONT].width(title_text)
+        promo_font = get_font(PROMO_FONT, 'text')
+        title_w = promo_font.width(title_text)
 
         icon_pitch = 18
         total_icons = len(skills) + len(weapons)
-        total_content_w = total_icons * icon_pitch - 2 if total_icons > 0 else FONT[PROMO_FONT].width("---")
+        total_content_w = total_icons * icon_pitch - 2 if total_icons > 0 else promo_font.width("---")
         content_w = max(title_w, total_content_w)
         card_w = ((content_w + 12 + 7) // 8) * 8
         card_h = 40  # Altura original preservada
@@ -194,7 +205,7 @@ class PromotionChoiceState(State):
         off_x, off_y = 2, 4
 
         title_x = off_x + (card_w - title_w) // 2
-        render_text(card_surf, [PROMO_FONT], [title_text], ['new-white'], (title_x, off_y + 3))
+        render_text(card_surf, [PROMO_FONT], [title_text], [None], (title_x, off_y + 3))
 
         start_x = off_x + (card_w - total_content_w) // 2
         icons_y = off_y + 18
@@ -271,7 +282,8 @@ class PromotionChoiceState(State):
         # ---------------------------------------------------------------------
         # 2. Contêiner de Alternância [L] (card_h = text_h + 8)
         # ---------------------------------------------------------------------
-        text_h = FONT[PROMO_FONT].height
+        promo_font = get_font(PROMO_FONT, 'text')
+        text_h = promo_font.height
         card_h = text_h + 8  # 16 + 8 = 24px (altura ideal)
         card_y = 93
 
@@ -285,7 +297,7 @@ class PromotionChoiceState(State):
 
         # Aba Única: Ícone [L] + Texto do Modo Alternativo
         btn_w = self.btn_l.get_width() if getattr(self, 'btn_l', None) else 0
-        txt_w = FONT[PROMO_FONT].width(target_mode)
+        txt_w = promo_font.width(target_mode)
         gap = 0
         content_w = btn_w + txt_w
 
@@ -303,7 +315,7 @@ class PromotionChoiceState(State):
         else:
             txt_x = start_x
 
-        render_text(hint_card, [PROMO_FONT], [target_mode], ['white'], (txt_x, txt_y))
+        render_text(hint_card, [PROMO_FONT], [target_mode], [None], (txt_x, txt_y))
         # Alinhado na borda esquerda: blit em (6 - 2 = 4)
         surf.blit(hint_card, (box_x - off_x, card_y - 4))
         # ---------------------------------------------------------------------
@@ -311,7 +323,7 @@ class PromotionChoiceState(State):
         # ---------------------------------------------------------------------
         if not bonus_list:
             empty_msg = "No stat changes upon promotion." if self.stat_view_mode == 'bases' else "No growth modifiers for this class."
-            render_text(surf, [PROMO_FONT], [empty_msg], ['white'], (box_x + 16, box_y + 16))
+            render_text(surf, [PROMO_FONT], [empty_msg], [None], (box_x + 16, box_y + 16))
             return
 
         num_stats = len(bonus_list)
@@ -330,13 +342,13 @@ class PromotionChoiceState(State):
             item_center_x = centers[col_idx]
 
             # Linha 1: Sigla do Atributo
-            key_w = FONT[PROMO_FONT].width(s_nid)
+            key_w = promo_font.width(s_nid)
             key_x = item_center_x - key_w // 2
-            render_text(surf, [PROMO_FONT], [s_nid], ['white'], (key_x, box_y + 10))
+            render_text(surf, [PROMO_FONT], [s_nid], [None], (key_x, box_y + 10))
 
             # Linha 2: Valor Formatado (+2 / +10% / +10)
             val_color = 'green' if s_val > 0 else 'red'
-            val_w = FONT[PROMO_FONT].width(formatted_val)
+            val_w = promo_font.width(formatted_val)
             val_x = item_center_x - val_w // 2
             render_text(surf, [PROMO_FONT], [formatted_val], [val_color], (val_x, box_y + 26))
 
@@ -350,7 +362,7 @@ class PromotionChoiceState(State):
         card_surf, card_w, card_h = self.skill_cards[class_idx]
         total_icons = len(items)
         icon_pitch = 18
-        total_content_w = total_icons * icon_pitch - 2 if total_icons > 0 else FONT['text'].width("---")
+        total_content_w = total_icons * icon_pitch - 2 if total_icons > 0 else get_font(PROMO_FONT, 'text').width("---")
 
         # Sincroniza a mira do cursor R com os cards
         box_x = 6
@@ -380,7 +392,7 @@ class PromotionChoiceState(State):
         self.confirming = True
         self.confirm_idx = 0
         self.confirm_prompt = f"Promote to {klass_name}?"
-        self.confirm_prompt_w = FONT['text'].width(self.confirm_prompt)
+        self.confirm_prompt_w = get_font(PROMO_FONT, 'text').width(self.confirm_prompt)
         min_w = 88
         self.confirm_box_w = max(min_w, ((self.confirm_prompt_w + 16 + 7) // 8) * 8)
         self.confirm_box_h = 48
@@ -574,14 +586,14 @@ class PromotionChoiceState(State):
                 surf.blit(self.confirm_bg, (box_x - 2, box_y - 4))
 
                 prompt_x = box_x + (self.confirm_box_w - self.confirm_prompt_w) // 2
-                render_text(surf, [PROMO_FONT], [self.confirm_prompt], ['white'], (prompt_x, box_y + 8))
+                render_text(surf, [PROMO_FONT], [self.confirm_prompt], [None], (prompt_x, box_y + 8))
 
                 center_x = box_x + self.confirm_box_w // 2
-                yes_color = 'yellow' if self.confirm_idx == 0 else 'white'
-                no_color = 'yellow' if self.confirm_idx == 1 else 'white'
+                yes_color = 'yellow' if self.confirm_idx == 0 else None
+                no_color = 'yellow' if self.confirm_idx == 1 else None
 
                 # Opções Yes e No perfeitamente simétricas em relação à linha central
-                yes_w = FONT[PROMO_FONT].width("Yes")
+                yes_w = get_font(PROMO_FONT, 'text').width("Yes")
                 gap = 10
                 yes_x = center_x - gap - yes_w
                 no_x = center_x + gap
@@ -658,8 +670,9 @@ class PromotionState(State, MockCombat):
         self.right_platform = engine.flip_horiz(self.left_platform.copy())
 
         self.name_tag = SPRITES.get('combat_name_right_' + color).copy()
-        width = FONT[f'{PROMO_FONT}-brown'].width(self.unit.name)
-        FONT[f'{PROMO_FONT}-brown'].blit(self.unit.name, self.name_tag, (36 - width // 2, 8))
+        name_font = get_font(f'{PROMO_FONT}-brown', 'text-brown')
+        width = name_font.width(self.unit.name)
+        name_font.blit(self.unit.name, self.name_tag, (36 - width // 2, 8))
 
         self.setup_dark()
         self.last_update = engine.get_time()

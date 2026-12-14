@@ -4,7 +4,9 @@ from typing import Any, List, Dict, Tuple, Optional, Union, NamedTuple
 import logging
 import re
 
+from app.data.resources.fonts import DEFAULT_FONT_ASSIGNMENTS
 from app.data.resources.resources import RESOURCES
+from app.engine.fonts import FONT
 from app.engine.graphics.text.tagged_text import TaggedText
 from app.engine.graphics.text.text_effects import (
     TextEffect,
@@ -17,6 +19,12 @@ from app.utilities.typing import NID
 
 # this regex captures tags (strings enclosed with <>) lazily
 MATCH_CAPTURE_TAG_RE = re.compile("(<[^<]*?>)")
+
+# Inline shorthand font tags mapped to semantic font roles
+INLINE_FONT_ALIASES: Dict[str, NID] = {
+    'b': 'convo_bold',
+    'i': 'convo_italic',
+}
 
 
 def _tokenize_styled_text(text: str) -> List[str]:
@@ -242,15 +250,29 @@ def _parse_as_starting_tag(
     malformed_tag = False
     # parse tag arguments
     tag_id, tag_args = _parse_tag_id_and_args(tag)
-    if tag_id in RESOURCES.fonts or tag_id == "icon":
+    active_bmp = FONT.get(curr_font)
+    if active_bmp and active_bmp.font_info and RESOURCES.fonts.get(active_bmp.font_info.nid) is active_bmp.font_info:
+        palettes = active_bmp.font_info.palettes
+    else:
+        font_prefab = RESOURCES.fonts.get(curr_font)
+        palettes = font_prefab.palettes if font_prefab else (active_bmp.font_info.palettes if active_bmp else {})
+    resolved_font_id = INLINE_FONT_ALIASES.get(tag_id, tag_id)
+    is_valid_font = (
+        resolved_font_id in RESOURCES.fonts
+        or resolved_font_id in DEFAULT_FONT_ASSIGNMENTS
+        or resolved_font_id in RESOURCES.fonts.ui_assignments
+        or (resolved_font_id in FONT and '-' not in resolved_font_id)
+        or tag_id == "icon"
+    )
+    if is_valid_font:
         # special handling for fonts and icons
         # expect no args
         if tag_args == {}:
-            tag_font = tag_id
+            tag_font = resolved_font_id
         else:
             logging.warning("Ignoring font tag with args: %s", tag)
             malformed_tag = True
-    elif tag_id in RESOURCES.fonts.get(curr_font).palettes:
+    elif tag_id in palettes:
         # last ColorEffect pushed to list overrides
         # expect no args
         if tag_args == {}:

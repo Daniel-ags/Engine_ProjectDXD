@@ -1,5 +1,7 @@
+import logging
 import os
 from collections import Counter
+from types import SimpleNamespace
 from typing import List, Optional
 
 from PyQt5.QtWidgets import QFileDialog, QMessageBox
@@ -15,6 +17,7 @@ from app.editor.base_database_gui import ResourceCollectionModel
 from app.editor.edit_history import HISTORY
 from app.editor.file_manager.staging import STAGING
 from app.editor.settings import MainSettingsController
+from app.extensions.custom_gui import DeletionTab
 from app.utilities import str_utils
 from app.utilities.typing import Color4
 
@@ -144,7 +147,8 @@ def get_font_preview_pixmap(font: Font) -> Optional[QPixmap]:
 
     try:
         index = FontIndex.from_path(idx_path)
-    except Exception:
+    except (OSError, ValueError, KeyError) as e:
+        logging.warning("Could not load font index from %s: %s", idx_path, e)
         return None
 
     sheet = QPixmap(png_path)
@@ -217,13 +221,52 @@ class FontModel(ResourceCollectionModel):
         return create_new_font(self.window)
 
     def delete(self, idx):
-        # Nothing in the database names a font, but event scripts may
         nid = self._data[idx].nid
-        with HISTORY.change_set('Delete %s' % nid, origin=self.window):
-            if reference_dialogs.check_delete(RType.FONTS, nid, 'Font', self.window):
+        affected_roles = [
+            role_key for role_key, assignment in RESOURCES.fonts.ui_assignments.items()
+            if (assignment.get('font') if isinstance(assignment, dict) else (
+                assignment[0] if isinstance(assignment, (list, tuple)) and assignment else assignment
+            )) == nid
+        ]
+        extra_tabs = []
+        if affected_roles:
+            msg = "Deleting Font <b>%s</b> would affect these UI font assignments." % nid
+            extra_tabs.append(DeletionTab(
+                [SimpleNamespace(nid=role) for role in affected_roles],
+                reference_dialogs.NidListModel, msg, "UI Assignments"
+            ))
+        other_nids = [f.nid for f in self._data if f.nid != nid]
+        fallback_nid = 'text' if 'text' in other_nids else (other_nids[0] if other_nids else None)
+
+        def rewrite_assignments(new_nid: Optional[str]):
+            for role_key in affected_roles:
+                assignment = RESOURCES.fonts.ui_assignments.get(role_key)
+                if not new_nid:
+                    RESOURCES.fonts.ui_assignments.pop(role_key, None)
+                elif isinstance(assignment, dict):
+                    RESOURCES.fonts.ui_assignments[role_key] = {**assignment, 'font': new_nid}
+                else:
+                    RESOURCES.fonts.ui_assignments[role_key] = new_nid
+
+        origin = self.window.window
+        with HISTORY.change_set('Delete %s' % nid, origin=origin):
+            if reference_dialogs.check_delete(
+                RType.FONTS, nid, 'Font', self.window,
+                (lambda: reference_dialogs.nid_box('Font', other_nids, self.window)) if other_nids else None,
+                extra_tabs=extra_tabs,
+                on_swap=rewrite_assignments,
+                on_clear=lambda: rewrite_assignments(fallback_nid),
+            ):
+                self._icon_cache.pop(nid, None)
                 super().delete(idx)
 
     def on_nid_changed(self, old_nid, new_nid):
         self._icon_cache.pop(old_nid, None)
+        self._icon_cache.pop(new_nid, None)
+        for role_key, assignment in list(RESOURCES.fonts.ui_assignments.items()):
+            if isinstance(assignment, dict) and assignment.get('font') == old_nid:
+                RESOURCES.fonts.ui_assignments[role_key] = {**assignment, 'font': new_nid}
+            elif assignment == old_nid:
+                RESOURCES.fonts.ui_assignments[role_key] = new_nid
         # So the event script lines still naming the old nid are pointed out
         HISTORY.rewrite(RType.FONTS, old_nid, new_nid)

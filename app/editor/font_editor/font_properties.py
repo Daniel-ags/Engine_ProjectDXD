@@ -1,23 +1,26 @@
 import logging
 import os
-from typing import Callable, Optional
-from app.utilities.typing import NID
+from typing import Optional
+
+import pygame
 
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGroupBox,
     QLabel, QLineEdit, QSpinBox, QCheckBox, QPushButton,
-    QFileDialog, QColorDialog, QScrollArea,
+    QFileDialog, QScrollArea,
     QListWidget, QInputDialog, QMessageBox)
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QImage, QPixmap
 
 from app.data.resources.fonts import Font
+from app.data.resources.resources import RESOURCES
 from app.engine.bmpfont import BmpFont
 from app.engine import engine
 from app.extensions.custom_gui import ComboBox, PropertyBox, PropertyCheckBox
 from app.extensions.color_icon import ColorIcon, AlphaColorIcon
+from app.editor.edit_history import HISTORY
 from app.editor.file_manager.staging import STAGING
-from app.editor.font_editor.font_model import detect_base_palette, seed_default_palette
+from app.editor.font_editor.font_model import detect_base_palette, extract_default_palette, seed_default_palette
 from app.editor.settings import MainSettingsController
 
 
@@ -27,6 +30,7 @@ class PaletteEditor(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.window = parent.window if parent else None
         self._font: Optional[Font] = None
 
         body = QHBoxLayout()
@@ -140,8 +144,10 @@ class PaletteEditor(QWidget):
         for layout in (self._default_swatch_layout, self._edit_swatch_layout):
             while layout.count():
                 item = layout.takeAt(0)
-                if item.widget():
-                    item.widget().setParent(None)
+                w = item.widget()
+                if w:
+                    w.setParent(None)
+                    w.deleteLater()
 
         if not self._font:
             self._label_palette.setText("")
@@ -187,9 +193,11 @@ class PaletteEditor(QWidget):
     def _add_palette(self):
         if not self._font:
             return
-        # A palette is a remap of the sheet's own colors, so the font needs those first
-        seed_default_palette(self._font)
+        # A palette is a remap of the sheet's own colors, so verify we have (or can read) them first
         base_palette = self._font.palettes.get(self._font.base_palette_nid)
+        if not base_palette:
+            png_path = self._font.image_path()
+            base_palette = extract_default_palette(png_path) if png_path and os.path.exists(png_path) else []
         if not base_palette:
             QMessageBox.warning(
                 self, "No Default Palette",
@@ -202,7 +210,11 @@ class PaletteEditor(QWidget):
         name = name.strip()
         if name in self._font.palettes:
             return
-        self._font.palettes[name] = base_palette.copy()
+        with HISTORY.change_set(f"Add palette '{name}'", origin=self.window):
+            seed_default_palette(self._font)
+            base_palette = self._font.palettes.get(self._font.base_palette_nid) or base_palette
+            if name not in self._font.palettes:
+                self._font.palettes[name] = base_palette.copy()
         self._repopulate_list(select=name)
         self._rebuild_swatches()
         self.palette_changed.emit()
@@ -213,11 +225,14 @@ class PaletteEditor(QWidget):
     def _import_globals(self):
         if not self._font:
             return
-        from app.data.resources.resources import RESOURCES
-        RESOURCES.fonts.inherit_global_palettes(self._font, overwrite=False)
+        with HISTORY.change_set("Import global palettes", origin=self.window):
+            seed_default_palette(self._font)
+            RESOURCES.fonts.inherit_global_palettes(self._font, overwrite=False)
         self._repopulate_list(select=self._font.default_color)
         self._rebuild_swatches()
         self.palette_changed.emit()
+        if self._font.default_color:
+            self.palette_selected.emit(self._font.default_color)
 
     def _delete_palette(self):
         if not self._font:
@@ -231,7 +246,9 @@ class PaletteEditor(QWidget):
                 "'%s' holds this font's sprite sheet colors. Every other palette "
                 "is defined as a recoloring of it." % item.text())
             return
-        self._font.palettes.pop(item.text(), None)
+        deleted_name = item.text()
+        with HISTORY.change_set(f"Delete palette '{deleted_name}'", origin=self.window):
+            self._font.palettes.pop(deleted_name, None)
         self._repopulate_list()
         self._rebuild_swatches()
         self.palette_changed.emit()
@@ -239,22 +256,23 @@ class PaletteEditor(QWidget):
     def _on_color_icon_changed(self, palette_name: str, index: int, color: QColor):
         if not self._font or palette_name not in self._font.palettes:
             return
-        self._font.palettes[palette_name][index] = (color.red(), color.green(), color.blue(), color.alpha())
+        palette = self._font.palettes[palette_name]
+        if not (0 <= index < len(palette)):
+            return
+        with HISTORY.change_set("Edit palette color", origin=self.window):
+            palette[index] = (color.red(), color.green(), color.blue(), color.alpha())
+        sender = self.sender()
+        if sender is not None:
+            sender.setToolTip(f"({color.red()},{color.green()},{color.blue()}) — click to edit")
         self.palette_changed.emit()
 
 
 class FontProperties(QWidget):
-    title = "Font"
-
-    def __init__(self, parent, current: Optional[Font] = None,
-                 attempt_change_nid: Optional[Callable[[NID, NID], bool]] = None,
-                 on_icon_change: Optional[Callable] = None):
+    def __init__(self, parent, current: Optional[Font] = None):
         super().__init__(parent)
         self.window = parent
-        self._data = getattr(self.window, 'data', getattr(self.window, '_data', None))
+        self._data = self.window._data
         self.current: Optional[Font] = current
-        self.attempt_change_nid = attempt_change_nid
-        self.on_icon_change = on_icon_change
         self._bmp_font: Optional[BmpFont] = None
 
         main_layout = QVBoxLayout()
@@ -435,8 +453,8 @@ class FontProperties(QWidget):
         if png_path and os.path.exists(png_path) and self.current.font_index:
             try:
                 self._bmp_font = BmpFont(self.current, headless=True)
-            except Exception:
-                logging.exception("Could not build a preview font for %s", self.current.nid)
+            except (KeyError, ValueError, OSError, pygame.error) as e:
+                logging.warning("Could not build a preview font for %s: %s", self.current.nid, e)
         self._update_preview()
 
     def _update_preview(self):
@@ -445,7 +463,6 @@ class FontProperties(QWidget):
             self.preview_label.clear()
             return
         try:
-            import pygame
             w = max(self._bmp_font.width(text), 1) + 10
             h = self._bmp_font.height + 3
             surf = pygame.Surface((w, h), pygame.SRCALPHA, 32)
@@ -456,28 +473,21 @@ class FontProperties(QWidget):
             pix = QPixmap.fromImage(img)
             scaled = pix.scaled(w * 3, h * 3, Qt.KeepAspectRatio, Qt.FastTransformation)
             self.preview_label.setPixmap(scaled)
-        except Exception as e:
-            print("error rendering preview: %s" % e)
+        except (KeyError, ValueError, OSError, pygame.error) as e:
+            logging.warning("Error rendering preview for %s: %s", self.current.nid if self.current else 'font', e)
             self.preview_label.setText(f"Error: {e}")
 
     def _apply_preview_bg(self):
         c = self._preview_bg
-        if hasattr(self, 'bg_color_button'):
-            self.bg_color_button.change_color(c)
-        if hasattr(self, 'preview_label'):
-            self.preview_label.setStyleSheet(
-                f"background-color: {c.name()}; border: 1px solid #444;")
+        self.bg_color_button.change_color(c)
+        self.preview_label.setStyleSheet(
+            f"background-color: {c.name()}; border: 1px solid #444;")
 
     def _bg_color_changed(self, color: QColor):
         if color.isValid():
             self._preview_bg = color
             self._apply_preview_bg()
             self._update_preview()
-
-    def _pick_bg_color(self):
-        color = QColorDialog.getColor(self._preview_bg, self, "Preview Background")
-        if color.isValid():
-            self._bg_color_changed(color)
 
     def _fallback_ttf_changed(self, text):
         if self.current:

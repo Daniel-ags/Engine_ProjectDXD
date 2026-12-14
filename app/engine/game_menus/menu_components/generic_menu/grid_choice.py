@@ -8,6 +8,7 @@ from app.constants import WINHEIGHT, WINWIDTH
 from app.data.database.database import DB
 from app.engine import engine, text_funcs
 from app.engine.base_surf import create_base_surf
+from app.engine.fonts import FONT
 from app.engine.game_menus.animated_options import (BasicKlassOption,
                                                     BasicUnitOption)
 from app.engine.game_menus.icon_options import (BasicIconOption,
@@ -121,8 +122,9 @@ def wrap_title(title: Optional[str], max_width: int) -> List[str]:
     if not title:
         return []
     lines: List[str] = []
+    title_font = 'ui_choice' if 'ui_choice' in FONT else 'text'
     for chunk in re.split(r'\{br\}|\{break\}|\n', title):
-        lines += text_funcs.line_wrap('text', chunk, max_width) or ['']
+        lines += text_funcs.line_wrap(title_font, chunk, max_width) or ['']
     return fix_tags(lines)
 
 class GridChoiceMenu():
@@ -373,7 +375,8 @@ class GridChoiceMenu():
     def _get_pixel_size(self) -> Tuple[int, int]:
         title_width, title_height = 0, 0
         if self._title_lines:
-            title_width = max(text_width('text', line) for line in self._title_lines)
+            title_font = 'ui_choice' if 'ui_choice' in FONT else 'text'
+            title_width = max(text_width(title_font, line) for line in self._title_lines)
             title_height = self._title_offset()
         item_width, item_height = self._item_size
         total_height = self.num_rows() * item_height + title_height
@@ -501,7 +504,8 @@ class GridChoiceMenu():
         max_height = max([16] + [option.height() for option in option_data])
         max_width = self._max_option_width(option_data)
         if self._title_lines:
-            title_width = max(text_width('text', line) for line in self._title_lines)
+            title_font = 'ui_choice' if 'ui_choice' in FONT else 'text'
+            title_width = max(text_width(title_font, line) for line in self._title_lines)
             per_col_width = title_width // self.num_cols()
             max_width = max(per_col_width, max_width)
         return (row_width or max_width), max_height
@@ -652,8 +656,9 @@ class GridChoiceMenu():
         # draw title and options
         title_pos = left + 5, top + 3
         options_y = 3
+        title_font = 'ui_choice' if 'ui_choice' in FONT else 'text'
         for i, line in enumerate(self._title_lines):
-            render_text(surf, ['text'], [line], [None],
+            render_text(surf, [title_font], [line], [None],
                         (title_pos[0], title_pos[1] + TITLE_LINE_HEIGHT * i))
         options_y += self._title_offset()
         options_pos = left, top + options_y

@@ -6,7 +6,7 @@ from typing import Callable, List, Tuple
 import app.engine.graphics.ui_framework as uif
 from app.engine import engine, image_mods
 from app.engine.base_surf import create_base_surf
-from app.engine.fonts import FONT
+from app.engine.fonts import FONT, get_font
 from app.engine.game_menus.menu_components.unit_menu.unit_table import \
     UnitInformationTable
 from app.engine.objects.unit import UnitObject
@@ -37,10 +37,11 @@ class UnitMenuUI():
         self.unit_info_box.props.h_alignment = uif.HAlignment.LEFT
         self.unit_info_box.margin = (0, 0, 0, 0)
 
-        self.page_title_component = uif.plain_text_component.PlainTextLine("page type text", self.unit_info_box, "")
+        info_font_name = 'ui_info' if 'ui_info' in FONT else 'text'
+        self.page_title_component = uif.plain_text_component.PlainTextLine("page type text", self.unit_info_box, "", font_name=info_font_name)
         self.page_title_component.props.h_alignment = uif.HAlignment.CENTER
         self.page_title_component.props.v_alignment = uif.VAlignment.CENTER
-        self.page_title_component.props.font = FONT['chapter-grey']
+        self.page_title_component.props.font = get_font('chapter-grey', 'chapter')
         self.page_title_component.set_text("Character")
         self.unit_info_box.add_child(self.page_title_component)
 
@@ -51,10 +52,10 @@ class UnitMenuUI():
         self.sort_box.props.h_alignment = uif.HAlignment.RIGHT
         self.sort_box.margin = (0, 4, 5, 0)
 
-        self.sort_by_text = uif.plain_text_component.PlainTextLine("sort by", self.sort_box, "")
+        self.sort_by_text = uif.plain_text_component.PlainTextLine("sort by", self.sort_box, "", font_name=info_font_name)
         self.sort_by_text.props.h_alignment = uif.HAlignment.LEFT
         self.sort_by_text.props.v_alignment = uif.VAlignment.CENTER
-        self.sort_by_text.props.font = FONT['text']
+        self.sort_by_text.props.font = get_font('ui_info', 'text')
         self.sort_by_text.margin = (3, 0, 0, 0)
         self.sort_by_text.padding = (0, 0, 0, 2)
         self.sort_by_text.set_text("Sort: ")
@@ -73,8 +74,8 @@ class UnitMenuUI():
         self.desc_sort_arrow.margin = (0, 2, 5, 0)
         self.sort_box.add_child(self.desc_sort_arrow)
 
-        self.page_number_text = uif.plain_text_component.PlainTextLine('page_num', None, '%d / %d' % (0, 0))
-        self.page_number_text.props.font = FONT['text-blue']
+        self.page_number_text = uif.plain_text_component.PlainTextLine('page_num', None, '%d / %d' % (0, 0), font_name=info_font_name)
+        self.page_number_text.props.font = get_font('ui_info-blue', 'text-blue')
         self.page_number_text.props.h_alignment = uif.HAlignment.RIGHT
         bottom_of_sort_box = self.sort_box.margin[2] + self.sort_box.size[1]
         self.page_number_text.margin = (0, 5, bottom_of_sort_box - 5, 0)

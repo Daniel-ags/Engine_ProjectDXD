@@ -3,7 +3,7 @@ from app.constants import WINWIDTH, WINHEIGHT
 
 from app.engine import config as cf
 from app.engine.sprites import SPRITES
-from app.engine.fonts import FONT
+from app.engine.fonts import get_font
 from app.engine.game_menus import menu_options
 from app.engine import text_funcs, image_mods, \
     gui, base_surf, help_menu, engine, menus, joy_bindings
@@ -27,14 +27,15 @@ class ControlOption(menu_options.BasicOption):
         return 16
 
     def draw(self, surf, x, y, active=False, get_input=False):
-        name_font = 'text'
-        key_font = 'text-blue'
         if active and get_input:
-            name_font = 'text-yellow'
-            key_font = 'text-yellow'
+            name_font = get_font('ui_choice-yellow', 'text-yellow')
+            key_font = get_font('ui_choice-yellow', 'text-yellow')
+        else:
+            name_font = get_font('ui_choice', 'text')
+            key_font = get_font('ui_choice-blue', 'text-blue')
         surf.blit(self.icon, (x + 32 - self.icon.get_width()//2, y + 8 - self.icon.get_height()//2))
-        FONT[name_font].blit(self.display_name, surf, (x + 56, y))
-        FONT[key_font].blit(self.get_binding_name(), surf, (x + 128, y))
+        name_font.blit(self.display_name, surf, (x + 56, y))
+        key_font.blit(self.get_binding_name(), surf, (x + 128, y))
 
     def get_binding_name(self) -> str:
         return engine.get_key_name(cf.SETTINGS[self.name])
@@ -57,8 +58,9 @@ class FixedControlOption(ControlOption):
 
     def draw(self, surf, x, y, active=False, get_input=False):
         surf.blit(self.icon, (x + 32 - self.icon.get_width()//2, y + 8 - self.icon.get_height()//2))
-        FONT['text-grey'].blit(self.display_name, surf, (x + 56, y))
-        FONT['text-grey'].blit(self.binding_name, surf, (x + 128, y))
+        grey_font = get_font('ui_choice-grey', 'text-grey')
+        grey_font.blit(self.display_name, surf, (x + 56, y))
+        grey_font.blit(self.binding_name, surf, (x + 128, y))
 
 class ConfigOption(menu_options.BasicOption):
     def __init__(self, idx, name, values, icon):
@@ -121,8 +123,7 @@ class SliderOption(ConfigOption):
     def draw(self, surf, x, y, active=False):
         self.counter = (self.counter + 1) % len(self.anim)
         surf.blit(self.icon, (x + 16, y))
-        name_font = 'text'
-        FONT[name_font].blit(self.display_name, surf, (x + 32, y))
+        get_font('ui_choice', 'text').blit(self.display_name, surf, (x + 32, y))
         slider_bar = SPRITES.get('health_bar_bg')
         if not slider_bar:
             return
@@ -170,9 +171,9 @@ class ChoiceOption(ConfigOption):
 
     def draw(self, surf, x, y, active=False):
         surf.blit(self.icon, (x + 16, y))
-        name_font = FONT['text']
+        name_font = get_font('ui_choice', 'text')
         name_font.blit(self.display_name, surf, (x + 32, y))
-        value_font = FONT['text-blue']
+        value_font = get_font('ui_choice-blue', 'text-blue')
         value = cf.SETTINGS[self.name]
         display_value = text_funcs.translate(value)
         value_font.blit_center(display_value, surf, (x + 164, y))
@@ -191,16 +192,16 @@ class SimpleOption(ConfigOption):
 
     def draw(self, surf, x, y, active=False):
         surf.blit(self.icon, (x + 16, y))
-        name_font = FONT['text']
+        name_font = get_font('ui_choice', 'text')
         name_font.blit(self.display_name, surf, (x + 32, y))
         value = str(cf.SETTINGS[self.name])
 
         running_width = 0
         for choice in self.values:
             if choice == value:
-                font = FONT['text-blue']
+                font = get_font('ui_choice-blue', 'text-blue')
             else:
-                font = FONT['text-grey']
+                font = get_font('ui_choice-grey', 'text-grey')
             text = text_funcs.translate(choice) + '    '
             font.blit(text, surf, (x + 112 + running_width, y))
             width = font.width(text)
@@ -252,16 +253,16 @@ class BoolOption(ConfigOption):
 
     def draw(self, surf, x, y, active=False):
         surf.blit(self.icon, (x + 16, y))
-        name_font = FONT['text']
+        name_font = get_font('ui_choice', 'text')
         name_font.blit(self.display_name, surf, (x + 32, y))
         value = cf.SETTINGS[self.name]
 
         if value:
-            on_font = FONT['text-blue']
-            off_font = FONT['text-grey']
+            on_font = get_font('ui_choice-blue', 'text-blue')
+            off_font = get_font('ui_choice-grey', 'text-grey')
         else:
-            on_font = FONT['text-grey']
-            off_font = FONT['text-blue']
+            on_font = get_font('ui_choice-grey', 'text-grey')
+            off_font = get_font('ui_choice-blue', 'text-blue')
         on_str = text_funcs.translate('ON') + '    '
         on_font.blit(on_str, surf, (x + 112, y))
         off_font.blit(text_funcs.translate('OFF'), surf, (x + 112 + on_font.width(on_str), y))

@@ -2,15 +2,22 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from app.data.database.stats import StatPrefab
-from app.engine.info_menu.info_menu_state import InfoMenuState
 
 
 class TestStatColors(unittest.TestCase):
     def setUp(self):
+        # Lazy import avoids importing menus/particles at module load time before sprites are loaded
+        from app.engine.info_menu.info_menu_state import InfoMenuState
         self.state = InfoMenuState.__new__(InfoMenuState)
         self.state.font_name = 'ui_info'
         self.state.unit = MagicMock()
         self.state.unit.team = 'player'
+
+    def test_stat_prefab_legacy_restore_defaults(self):
+        """Legacy stats.json entries without colored_stat/stat_color restore to vanilla defaults."""
+        restored = StatPrefab.restore({'nid': 'STR', 'name': 'Str', 'maximum': 30, 'desc': '', 'position': 'left'})
+        self.assertFalse(restored.colored_stat)
+        self.assertEqual(restored.stat_color, 'yellow')
 
     def test_growth_colors_boundaries(self):
         """Test that growth rates map to the correct red-to-green gradient palettes."""
@@ -38,9 +45,9 @@ class TestStatColors(unittest.TestCase):
     def test_truth_table_all_combinations(self, mock_db, mock_unit_funcs):
         """Test all 4 combinations of growth_colors and colored_stat in both views."""
         # 1. Pure Default (growth_colors=False, colored_stat=False)
-        stat_default = StatPrefab(nid='DEF', name='Def', growth_colors=False, colored_stat=False, stat_color='new-white')
+        stat_default = StatPrefab(nid='DEF', name='Def', growth_colors=False, colored_stat=False, stat_color='yellow')
         # 2. Vanilla Colored Growths only (growth_colors=True, colored_stat=False)
-        stat_growth_only = StatPrefab(nid='SPD', name='Spd', growth_colors=True, colored_stat=False, stat_color='new-white')
+        stat_growth_only = StatPrefab(nid='SPD', name='Spd', growth_colors=True, colored_stat=False, stat_color='yellow')
         # 3. Colored Stat only (growth_colors=False, colored_stat=True)
         stat_color_only = StatPrefab(nid='STR', name='Str', growth_colors=False, colored_stat=True, stat_color='red')
         # 4. Both Enabled (growth_colors=True, colored_stat=True)
@@ -59,7 +66,7 @@ class TestStatColors(unittest.TestCase):
         }.get(nid, 50)
 
         # Case 1: Pure Default -> default color in both views
-        self.assertEqual(self.state.get_stat_label_color('DEF', growths=False, default_color='new-white'), 'new-white')
+        self.assertEqual(self.state.get_stat_label_color('DEF', growths=False, default_color='yellow'), 'yellow')
         self.assertEqual(self.state.get_stat_label_color('DEF', growths=True, default_color='white'), 'white')
 
         # Case 2: Vanilla Colored Growths -> growth rate gradient in both views
@@ -77,20 +84,23 @@ class TestStatColors(unittest.TestCase):
     @patch('app.engine.info_menu.info_menu_state.unit_funcs')
     @patch('app.engine.info_menu.info_menu_state.DB')
     def test_enemy_team_fallback(self, mock_db, mock_unit_funcs):
-        """When inspecting an enemy unit, dynamic growth colors are not shown."""
-        stat_spd = StatPrefab(nid='SPD', name='Speed', growth_colors=True, colored_stat=False, stat_color='new-white')
-        mock_db.stats.get.side_effect = lambda nid: {'SPD': stat_spd}.get(nid)
+        """When inspecting an enemy unit, dynamic growth colors are not shown, while colored_stat still applies."""
+        stat_spd = StatPrefab(nid='SPD', name='Speed', growth_colors=True, colored_stat=False, stat_color='yellow')
+        stat_mag = StatPrefab(nid='MAG', name='Mag', growth_colors=True, colored_stat=True, stat_color='blue')
+        mock_db.stats.get.side_effect = lambda nid: {'SPD': stat_spd, 'MAG': stat_mag}.get(nid)
         mock_unit_funcs.growth_rate.return_value = 75
 
         self.state.unit.team = 'enemy'
-        self.assertEqual(self.state.get_stat_label_color('SPD', growths=False, default_color='new-white'), 'new-white')
+        self.assertEqual(self.state.get_stat_label_color('SPD', growths=False, default_color='yellow'), 'yellow')
         self.assertEqual(self.state.get_stat_label_color('SPD', growths=True, default_color='white'), 'white')
+        self.assertEqual(self.state.get_stat_label_color('MAG', growths=False, default_color='yellow'), 'blue')
+        self.assertEqual(self.state.get_stat_label_color('MAG', growths=True, default_color='yellow'), 'blue')
 
     @patch('app.engine.info_menu.info_menu_state.DB')
     def test_missing_stat_fallback(self, mock_db):
         """When stat_nid is unknown, fallback to default_color."""
         mock_db.stats.get.return_value = None
-        self.assertEqual(self.state.get_stat_label_color('UNKNOWN', growths=False, default_color='new-white'), 'new-white')
+        self.assertEqual(self.state.get_stat_label_color('UNKNOWN', growths=False, default_color='yellow'), 'yellow')
         self.assertEqual(self.state.get_stat_label_color('UNKNOWN', growths=True, default_color='white'), 'white')
 
 

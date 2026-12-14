@@ -63,7 +63,7 @@ class Banner():
 
         bg_surf = self.surf.copy()
 
-        render_text(bg_surf, [BANNER_FONT], [self.text], ['white'], topleft=(6, self.size[1]//2 - self.font_height//2 + 3))
+        render_text(bg_surf, [BANNER_FONT], [self.text], [None], topleft=(6, self.size[1]//2 - self.font_height//2 + 3))
 
         self.draw_icon(bg_surf)
 
@@ -225,7 +225,7 @@ class CustomIcon(Banner):
 
         bg_surf = self.surf.copy()
 
-        render_text(bg_surf, [BANNER_FONT], [self.text], ['white'], topleft=(22, self.size[1]//2 - self.font_height//2 + 3))
+        render_text(bg_surf, [BANNER_FONT], [self.text], [None], topleft=(22, self.size[1]//2 - self.font_height//2 + 3))
 
         self.draw_icon(bg_surf)
 
@@ -271,12 +271,12 @@ class Pennant():
         if draw_on_top:
             surf.blit(engine.flip_vert(SPRITES.get('pennant_bg')), (0, -self.sprite_offset))
             while counter < self.width:
-                render_text(surf, [self.font], [self.text], ['white'], (counter, -self.sprite_offset))
+                render_text(surf, [self.font], [self.text], [None], (counter, -self.sprite_offset))
                 counter += self.text_width + 24
         else:
             surf.blit(SPRITES.get('pennant_bg'), (0, WINHEIGHT - self.height + self.sprite_offset))
             while counter < self.width:
-                render_text(surf, [self.font], [self.text], ['white'], (counter, WINHEIGHT - self.height + self.sprite_offset))
+                render_text(surf, [self.font], [self.text], [None], (counter, WINHEIGHT - self.height + self.sprite_offset))
                 counter += self.text_width + 24
 
         self.text_counter += (engine.get_time() - self.last_update)/24
@@ -323,7 +323,7 @@ class CustomSkillBanner(GiveSkill):
             line_w = text_width(BANNER_FONT, line)
             line_x = (self.size[0] - line_w) // 2
             line_y = start_y + idx * 18
-            render_text(bg_surf, [BANNER_FONT], [line], ['white'], topleft=(line_x, line_y))
+            render_text(bg_surf, [BANNER_FONT], [line], [None], topleft=(line_x, line_y))
 
         # Centralização do banner inteiro na tela (240x160)
         x = (WINWIDTH - self.size[0]) // 2

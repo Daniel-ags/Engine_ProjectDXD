@@ -8,10 +8,12 @@ import app.engine.config as cf
 from app.constants import TILEX, TILEY, WINHEIGHT, WINWIDTH
 from app.data.database.database import DB
 from app.data.database.difficulty_modes import RNGOption
+from app.data.resources.fonts import get_default_color_for_role, get_default_font_for_role
+from app.data.resources.resources import RESOURCES
 from app.engine import (base_surf, combat_calcs, engine, evaluate,
                         icons, image_mods, item_funcs, item_system,
                         skill_system, text_funcs)
-from app.engine.fonts import FONT
+from app.engine.fonts import FONT, get_font
 from app.engine.game_menus import menu_options
 from app.engine.game_counters import ANIMATION_COUNTERS
 from app.engine.game_state import game
@@ -568,12 +570,12 @@ class UIView():
         def blit_num(surf, num, x_pos, y_pos):
             if num is None or num == '--':
                 # x_pos - 1 to center -- with general center of 2 digit numbers
-                FONT['text-blue'].blit_right('--', surf, (x_pos - 1, y_pos))
+                FONT[f'{COMBAT_FONT}-blue'].blit_right('--', surf, (x_pos - 1, y_pos))
                 return
             if not isinstance(num, str) and num >= 100:
                 surf.blit(SPRITES.get('blue_100'), (x_pos - 15, y_pos))
             else:
-                FONT['text-blue'].blit_right(str(num), surf, (x_pos, y_pos))
+                FONT[f'{COMBAT_FONT}-blue'].blit_right(str(num), surf, (x_pos, y_pos))
 
         # Choose attack info background
         crit_flag = DB.constants.value('crit')
@@ -633,8 +635,8 @@ class UIView():
                     blit_num(surf, c, 21, 67 + y_offset_as)
 
         # Name
-        width = text_width('text', attacker.name)
-        render_text(surf, ['text'], [attacker.name], ['white'], (67 - width//2, 3))
+        width = text_width(COMBAT_FONT, attacker.name)
+        render_text(surf, [COMBAT_FONT], [attacker.name], [None], (67 - width//2, 3))
         # Enemy name
         y_pos = 84
         y_adjust = 0
@@ -648,11 +650,11 @@ class UIView():
             y_adjust += 32
         
         y_pos += min(32, y_adjust)
-        position = 50 - text_width('text', defender.name)//2, y_pos
-        render_text(surf, ['text'], [defender.name], ['white'], position)
+        position = 50 - text_width(COMBAT_FONT, defender.name)//2, y_pos
+        render_text(surf, [COMBAT_FONT], [defender.name], [None], position)
         # Enemy Weapon
         if defender.get_weapon():
-            width = text_width('text', defender.get_weapon().name)
+            width = text_width(COMBAT_FONT, defender.get_weapon().name)
             y_pos = 100
             y_adjust = 0
             if not crit_flag:
@@ -666,7 +668,7 @@ class UIView():
             
             y_pos += min(32, y_adjust)
             position = 56 - width//2, y_pos
-            render_text(surf, ['text'], [defender.get_weapon().name], ['white'], position)
+            render_text(surf, [COMBAT_FONT], [defender.get_weapon().name], [None], position)
         
         # Combat Stats
         mt = combat_calcs.compute_damage(attacker, defender, weapon, resolve_weapon(defender), 'attack', (0, 0))
@@ -881,8 +883,7 @@ class UIView():
             x2_offset = (0, -4)
             number_offset = (6, -2)
 
-            def get_multiplier_fonts(attacks: int):
-                # Determine font/color based on attack multiplier count
+            def draw_multiplier(attacks: int, pos):
                 if attacks == 2:
                     n_role = 'combat_multiplier_2'
                 elif attacks == 3:
@@ -890,13 +891,36 @@ class UIView():
                 elif attacks == 4:
                     n_role = 'combat_multiplier_4'
                 else:
-                    # 5 or more attacks
                     n_role = 'combat_multiplier_5'
-                
+
+                is_custom = (
+                    RESOURCES.fonts.get_assignment(n_role) != get_default_font_for_role(n_role)
+                    or RESOURCES.fonts.get_assigned_color(n_role) != get_default_color_for_role(n_role)
+                )
+                if not is_custom:
+                    im = SPRITES.get("x%d" % attacks, fallback=None)
+                    if im:
+                        surf.blit(im, pos)
+                        return
+
                 n_font = n_role if n_role in FONT else ('combat_multipliers' if 'combat_multipliers' in FONT else 'number_small')
-                # 'X' symbol uses matching multiplier color/font with fallback to default x2_font
-                x_font = n_font if n_font in FONT else ('combat_multipliers-yellow' if 'combat_multipliers-yellow' in FONT else 'small-yellow')
-                return x_font, n_font
+                n_bmp = FONT.get(n_font)
+                # Digit-only sheets (e.g. number_small) lack 'X'; fall back to small-<color> for the symbol
+                if n_bmp and (n_bmp.modify_string("X") in n_bmp.chartable or n_bmp.fallback_font):
+                    FONT[n_font].blit(f"X{attacks}", surf, utils.tuple_add(pos, x2_offset))
+                else:
+                    color = n_bmp.default_color if n_bmp and n_bmp.default_color else None
+                    if color and f'small-{color}' in FONT:
+                        x_font = f'small-{color}'
+                    else:
+                        assigned_color = RESOURCES.fonts.get_assigned_color(n_role)
+                        if assigned_color and f'small-{assigned_color}' in FONT:
+                            x_font = f'small-{assigned_color}'
+                        else:
+                            x_font = 'small-yellow'
+                    x_advance = FONT[x_font].width("X")
+                    FONT[x_font].blit("X", surf, utils.tuple_add(pos, x2_offset))
+                    FONT[n_font].blit(str(attacks), surf, utils.tuple_add(pos, (x_advance, number_offset[1])))
 
             num_phases = combat_calcs.compute_attack_phases(attacker, defender, weapon, resolve_weapon(defender), "attack", (0 , 0))
             num_attacks = num_phases
@@ -909,9 +933,7 @@ class UIView():
                 num_attacks = min(num_attacks, weapon.data.get('uses', 100), weapon.data.get('c_uses', 100))
 
             if num_attacks > 1:
-                x2_font, number_font = get_multiplier_fonts(num_attacks)
-                FONT[x2_font].blit("X", surf, utils.tuple_add(x2_pos_player, x2_offset))
-                FONT[number_font].blit(str(num_attacks), surf, utils.tuple_add(x2_pos_player, number_offset))
+                draw_multiplier(num_attacks, x2_pos_player)
 
             if a_assist:
                 if DB.constants.value('limit_attack_stance'):
@@ -922,9 +944,7 @@ class UIView():
                         a_assist_num_attacks += combat_calcs.compute_multiattacks(a_assist, defender, a_assist.get_weapon(), "attack", (attack_phase, 0))
 
                 if a_assist_num_attacks > 1:
-                    x2_font, number_font = get_multiplier_fonts(a_assist_num_attacks)
-                    FONT[x2_font].blit("X", surf, utils.tuple_add(x2_pos_player_partner, x2_offset))
-                    FONT[number_font].blit(str(a_assist_num_attacks), surf, utils.tuple_add(x2_pos_player_partner, number_offset))
+                    draw_multiplier(a_assist_num_attacks, x2_pos_player_partner)
 
             # Enemy doubling
             eweapon = defender.get_weapon()
@@ -936,9 +956,7 @@ class UIView():
                 e_num_attacks = min(e_num_attacks, eweapon.data.get('uses', 100))
 
                 if e_num_attacks > 1:
-                    x2_font, number_font = get_multiplier_fonts(e_num_attacks)
-                    FONT[x2_font].blit("X", surf, utils.tuple_add(x2_pos_enemy, x2_offset))
-                    FONT[number_font].blit(str(e_num_attacks), surf, utils.tuple_add(x2_pos_enemy, number_offset))
+                    draw_multiplier(e_num_attacks, x2_pos_enemy)
 
                 if d_assist:     
                     if DB.constants.value('limit_attack_stance'):
@@ -949,9 +967,7 @@ class UIView():
                             d_assist_num_attacks += combat_calcs.compute_multiattacks(d_assist, attacker, d_assist.get_weapon(), "defense", (attack_phase, 0))
 
                     if d_assist_num_attacks > 1:
-                        x2_font, number_font = get_multiplier_fonts(d_assist_num_attacks)
-                        FONT[x2_font].blit("X", surf, utils.tuple_add(x2_pos_enemy_partner, x2_offset))
-                        FONT[number_font].blit(str(d_assist_num_attacks), surf, utils.tuple_add(x2_pos_enemy_partner, number_offset))
+                        draw_multiplier(d_assist_num_attacks, x2_pos_enemy_partner)
 
         # Turns off combat conditionals
         skill_system.test_off([], defender, resolve_weapon(defender), attacker, weapon, 'defense')
@@ -1027,7 +1043,7 @@ class UIView():
             # Blit name
             running_height += 16
             name_width = text_width(COMBAT_FONT, spell.name)
-            render_text(bg_surf, [COMBAT_FONT], [spell.name], ['white'], (52 - name_width//2, running_height))
+            render_text(bg_surf, [COMBAT_FONT], [spell.name], [None], (52 - name_width//2, running_height))
 
             return bg_surf
 
@@ -1049,15 +1065,15 @@ class UIView():
 
             if mt is not None:
                 running_height += 16
-                FONT['text-yellow'].blit('Mt', bg_surf, (5, running_height))
-                mt_size = FONT['text-blue'].width(str(mt))
-                FONT['text-blue'].blit(str(mt), bg_surf, (width - 5 - mt_size, running_height))
+                FONT[f'{COMBAT_FONT}-yellow'].blit('Mt', bg_surf, (5, running_height))
+                mt_size = FONT[f'{COMBAT_FONT}-blue'].width(str(mt))
+                FONT[f'{COMBAT_FONT}-blue'].blit(str(mt), bg_surf, (width - 5 - mt_size, running_height))
 
             # Blit name
             running_height += 16
             icons.draw(bg_surf, spell, (4, running_height))
-            name_width = text_width('text', spell.name)
-            render_text(bg_surf, ['text'], [spell.name], ['white'], (52 - name_width//2, running_height))
+            name_width = text_width(COMBAT_FONT, spell.name)
+            render_text(bg_surf, [COMBAT_FONT], [spell.name], [None], (52 - name_width//2, running_height))
 
             return bg_surf
 
@@ -1128,10 +1144,10 @@ class UIView():
             item_option.ignore = ignore[idx]
             item_option.draw(bg_surf, 5, 27 + idx * 16 - 2)
         if not items:
-            FONT['text-grey'].blit('Nothing', bg_surf, (25, 27 - 2))
+            get_font('ui_choice-grey', 'text-grey').blit('Nothing', bg_surf, (25, 27 - 2))
 
         unit_sprite = unit.sprite.create_image('passive')
-        FONT['text'].blit(unit.name, bg_surf, (32, 8))
+        get_font('ui_choice', 'text').blit(unit.name, bg_surf, (32, 8))
 
         if game.cursor.position[0] > TILEX//2 + game.camera.get_x() - 1:
             topleft = (0, 0)
@@ -1221,10 +1237,11 @@ class ItemDescriptionPanel():
                         unit=self.unit,
                         self=self.item)
             desc = desc.replace('{br}', '\n')
-            lines = self.build_lines(desc, width - 8)
+            desc_font = COMBAT_FONT if COMBAT_FONT in FONT else 'text'
+            lines = self.build_lines(desc, width - 8, desc_font)
             lines = fix_tags(lines)
             for idx, line in enumerate(lines):
-                render_text(bg_surf, ['text'], [line], [None], (4 + 2, 8 + idx * 16))
+                render_text(bg_surf, [desc_font], [line], [None], (4 + 2, 8 + idx * 16))
 
         return bg_surf
         
@@ -1324,7 +1341,7 @@ class ItemDescriptionPanel():
         
         return surf
 
-    def build_lines(self, desc, width):
+    def build_lines(self, desc, width, font='text'):
         if not desc:
             desc = ''
         desc = text_funcs.translate(desc)
@@ -1333,9 +1350,9 @@ class ItemDescriptionPanel():
             lines_pre = desc.splitlines()
             lines = []
             for line in lines_pre:
-                line = text_funcs.line_wrap('text', line, width)
+                line = text_funcs.line_wrap(font, line, width)
                 lines.extend(line)
         else:
-            lines = text_funcs.line_wrap('text', desc, width)
+            lines = text_funcs.line_wrap(font, desc, width)
         
         return lines

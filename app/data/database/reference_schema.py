@@ -207,8 +207,9 @@ SCHEMA: Dict[type, Dict[str, FieldDeclarations]] = {
         'desc': NOT_REF,
         'position': NOT_REF,
         'growth_colors': NOT_REF,
-        'hidden_stat': NOT_REF,
+        'colored_stat': NOT_REF,
         'stat_color': NOT_REF,
+        'hidden_stat': NOT_REF,
     },
     Equation: {
         'nid': NOT_REF,

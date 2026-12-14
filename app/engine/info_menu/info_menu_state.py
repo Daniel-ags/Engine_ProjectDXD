@@ -462,13 +462,13 @@ class InfoMenuState(State):
             color = 'yellow-green'
         return color
 
-    def get_stat_label_color(self, stat_nid: str, growths: bool = False, default_color: str = 'new-white') -> str:
+    def get_stat_label_color(self, stat_nid: str, growths: bool = False, default_color: str = 'yellow') -> str:
         stat_obj = DB.stats.get(stat_nid)
         if not stat_obj:
             return default_color
-        has_growth_colors = bool(getattr(stat_obj, 'growth_colors', False))
-        has_colored_stat = bool(getattr(stat_obj, 'colored_stat', False))
-        stat_color = getattr(stat_obj, 'stat_color', default_color) or default_color
+        has_growth_colors = bool(stat_obj.growth_colors)
+        has_colored_stat = bool(stat_obj.colored_stat)
+        stat_color = stat_obj.stat_color or default_color
 
         if growths:
             # 1. Growth view: dynamic growth gradient takes precedence if enabled for player unit
@@ -491,23 +491,32 @@ class InfoMenuState(State):
             # 3. Fallback to default
             return default_color
 
+    def _info_color(self, vanilla_color: str) -> str:
+        """Preserve vanilla GBA accent colors when ui_info uses default white,
+        while honoring custom palettes explicitly chosen for ui_info."""
+        assigned = FONT[self.font_name].default_color if self.font_name in FONT else None
+        if assigned and assigned != 'white':
+            return assigned
+        return vanilla_color
+
     def create_portrait_section(self):
         surf = engine.create_surface((96, WINHEIGHT), transparent=True)
         info_unit = SPRITES.get('info_unit')
         surf.blit(engine.subsurface(info_unit, (0, 0, 40, 14)), (8, 122))  # Lv and E
         surf.blit(engine.subsurface(info_unit, (0, 14, 24, 14)), (8, 136))  # HP
 
-        render_text(surf, [self.font_name], [self.unit.name], ['new-white'], (48, 80), HAlignment.CENTER)
+        val_color = self._info_color('blue')
+        render_text(surf, [self.font_name], [self.unit.name], [None], (48, 80), HAlignment.CENTER)
         unit_desc = text_funcs.translate_and_text_evaluate(self.unit.desc, self=self.unit, unit=self.unit)
         self.info_graph.register((24, 80, 52, 24), unit_desc, 'all')
         class_obj = DB.classes.get(self.unit.klass)
-        render_text(surf, [self.font_name], [class_obj.name], ['new-white'], (8, 104))
+        render_text(surf, [self.font_name], [class_obj.name], [None], (8, 104))
         class_desc = text_funcs.translate_and_text_evaluate(class_obj.desc, self=class_obj, unit=self.unit)
         self.info_graph.register((8, 104, 72, 16), class_desc, 'all')
-        render_text(surf, [self.font_name], [str(self.unit.level)], ['new-white'], (39, 120), HAlignment.RIGHT)
+        render_text(surf, [self.font_name], [str(self.unit.level)], [val_color], (39, 120), HAlignment.RIGHT)
         desc = text_funcs.translate_and_text_evaluate('Level_desc', unit=self.unit)
         self.info_graph.register((8, 120, 30, 16), desc, 'all')
-        render_text(surf, [self.font_name], [str(self.unit.exp)], ['new-white'], (63, 120), HAlignment.RIGHT)
+        render_text(surf, [self.font_name], [str(self.unit.exp)], [val_color], (63, 120), HAlignment.RIGHT)
         desc = text_funcs.translate_and_text_evaluate('Exp_desc', unit=self.unit)
         self.info_graph.register((38, 120, 30, 16), desc, 'all')
         
@@ -535,8 +544,9 @@ class InfoMenuState(State):
             hp_font = 'narrow'
         else:
             hp_font = self.font_name
-        render_text(surf, [hp_font], [current_hp], ['new-white'], (31, 0), HAlignment.RIGHT)
-        render_text(surf, [hp_font], [max_hp], ['new-white'], (55, 0), HAlignment.RIGHT)
+        val_color = self._info_color('blue')
+        render_text(surf, [hp_font], [current_hp], [val_color], (31, 0), HAlignment.RIGHT)
+        render_text(surf, [hp_font], [max_hp], [val_color], (55, 0), HAlignment.RIGHT)
         return surf
 
     def draw_top_arrows(self, surf):
@@ -609,6 +619,8 @@ class InfoMenuState(State):
         surf.blit(top_surf, (0, self.scroll_offset_y)) 
 
     def draw_stat_surf(self, surf):
+        lbl_color = self._info_color('yellow')
+        val_color = self._info_color('blue')
         for idx, stat_nid in enumerate(self.left_stats):
             icons.draw_stat(surf, stat_nid, self.unit, (47, 16 * idx + 24))
 
@@ -624,6 +636,8 @@ class InfoMenuState(State):
         menu_size = WINWIDTH - 96, WINHEIGHT
         surf = engine.create_surface(menu_size, transparent=True)
 
+        lbl_color = self._info_color('yellow')
+        val_color = self._info_color('blue')
         for idx, stat_nid in enumerate(self.left_stats):
             curr_stat = DB.stats.get(stat_nid)
             if growths:
@@ -640,7 +654,7 @@ class InfoMenuState(State):
                     build_groove(surf, (27, 16 * idx + 32), total_length, frac)
 
             name = curr_stat.name
-            color = self.get_stat_label_color(stat_nid, growths=growths, default_color='new-white')
+            color = self.get_stat_label_color(stat_nid, growths=growths, default_color=lbl_color)
             render_text(surf, [self.font_name], [name], [color], (8, 16 * idx + 24))
             if growths:
                 contribution = unit_funcs.growth_contribution(self.unit, stat_nid)
@@ -658,7 +672,7 @@ class InfoMenuState(State):
             curr_stat = DB.stats.get(stat_nid)
 
             name = curr_stat.name
-            color = self.get_stat_label_color(stat_nid, growths=growths, default_color='new-white')
+            color = self.get_stat_label_color(stat_nid, growths=growths, default_color=lbl_color)
             render_text(surf, [self.font_name], [name], [color], (72, 16 * idx + 24))
             if growths:
                 icons.draw_growth(surf, stat_nid, self.unit, (111, 16 * idx + 24))
@@ -700,23 +714,23 @@ class InfoMenuState(State):
             if stat == 'TRV':
                 if self.unit.traveler:
                     trav = game.get_unit(self.unit.traveler)
-                    render_text(surf, [self.font_name], [trav.name], ['new-white'], (96, 16 * true_idx + 24))
+                    render_text(surf, [self.font_name], [trav.name], [val_color], (96, 16 * true_idx + 24))
                 else:
-                    render_text(surf, [self.font_name], ['--'], ['new-white'], (111, 16 * true_idx + 24), HAlignment.RIGHT)
-                render_text(surf, [self.font_name], [text_funcs.translate('Trv')], ['new-white'], (72, 16 * true_idx + 24))
+                    render_text(surf, [self.font_name], ['--'], [val_color], (111, 16 * true_idx + 24), HAlignment.RIGHT)
+                render_text(surf, [self.font_name], [text_funcs.translate('Trv')], [lbl_color], (72, 16 * true_idx + 24))
                 desc = text_funcs.translate_and_text_evaluate('Trv_desc', unit=self.unit)
                 self.info_graph.register((96 + 72, 16 * true_idx + 24, 64, 16), desc, state)
 
             elif stat == 'AID':
                 if growths:
                     icons.draw_growth(surf, 'HP', self.unit, (111, 16 * true_idx + 24))
-                    color = self.get_stat_label_color('HP', growths=growths, default_color='white')
+                    color = self.get_stat_label_color('HP', growths=growths, default_color=lbl_color)
                     render_text(surf, [self.font_name], [text_funcs.translate('HP')], [color], (72, 16 * true_idx + 24))
                     desc = text_funcs.translate_and_text_evaluate('HP_desc', unit=self.unit)
                     self.info_graph.register((96 + 72, 16 * true_idx + 24, 64, 16), desc, state)
                 else:
                     aid = equations.parser.rescue_aid(self.unit)
-                    render_text(surf, [self.font_name], [str(aid)], ['blue'], (111, 16 * true_idx + 24), HAlignment.RIGHT)
+                    render_text(surf, [self.font_name], [str(aid)], [val_color], (111, 16 * true_idx + 24), HAlignment.RIGHT)
 
                 for tag in self.unit.tags:
                     if ('aid_icon_%s' % tag) in SPRITES:
@@ -732,43 +746,43 @@ class InfoMenuState(State):
                     else:
                         aid_surf = engine.subsurface(SPRITES.get('aid_icons'), (0, 0, 16, 16))
                 surf.blit(aid_surf, (112, 16 * true_idx + 24))
-                render_text(surf, [self.font_name], [text_funcs.translate('Aid')], ['yellow'], (72, 16 * true_idx + 24))
+                render_text(surf, [self.font_name], [text_funcs.translate('Aid')], [lbl_color], (72, 16 * true_idx + 24))
                 desc = text_funcs.translate_and_text_evaluate('Aid_desc', unit=self.unit)
                 self.info_graph.register((96 + 72, 16 * true_idx + 24, 64, 16), desc, state)
 
             elif stat == 'RAT':
                 rat = str(equations.parser.rating(self.unit))
-                render_text(surf, [self.font_name], [rat], ['new-white'], (111, 16 * true_idx + 24), HAlignment.RIGHT)
-                render_text(surf, [self.font_name], [text_funcs.translate('Rat')], ['new-white'], (72, 16 * true_idx + 24))
+                render_text(surf, [self.font_name], [rat], [val_color], (111, 16 * true_idx + 24), HAlignment.RIGHT)
+                render_text(surf, [self.font_name], [text_funcs.translate('Rat')], [lbl_color], (72, 16 * true_idx + 24))
                 desc = text_funcs.translate_and_text_evaluate('Rating_desc', unit=self.unit)
                 self.info_graph.register((96 + 72, 16 * true_idx + 24, 64, 16), desc, state)
 
             elif stat == 'MANA':
                 mana = str(self.unit.current_mana)
-                render_text(surf, [self.font_name], [mana], ['new-white'], (111, 16 * true_idx + 24), HAlignment.RIGHT)
-                render_text(surf, [self.font_name], [text_funcs.translate('MANA')], ['new-white'], (72, 16 * true_idx + 24))
+                render_text(surf, [self.font_name], [mana], [val_color], (111, 16 * true_idx + 24), HAlignment.RIGHT)
+                render_text(surf, [self.font_name], [text_funcs.translate('MANA')], [lbl_color], (72, 16 * true_idx + 24))
                 desc = text_funcs.translate_and_text_evaluate('MANA_desc', unit=self.unit)
                 self.info_graph.register((96 + 72, 16 * true_idx + 24, 64, 16), desc, state)
 
             elif stat == 'GAUGE':
                 gge = str(self.unit.get_guard_gauge())
-                render_text(surf, [self.font_name], [gge], ['new-white'], (111, 16 * true_idx + 24), HAlignment.RIGHT)
-                render_text(surf, [self.font_name], [text_funcs.translate('GAUGE')], ['new-white'], (72, 16 * true_idx + 24))
+                render_text(surf, [self.font_name], [gge], [val_color], (111, 16 * true_idx + 24), HAlignment.RIGHT)
+                render_text(surf, [self.font_name], [text_funcs.translate('GAUGE')], [lbl_color], (72, 16 * true_idx + 24))
                 desc = text_funcs.translate_and_text_evaluate('GAUGE_desc', unit=self.unit)
                 self.info_graph.register((96 + 72, 16 * true_idx + 24, 64, 16), desc, state)
 
             elif stat == 'TALK':
                 if (len([talk for talk in game.talk_options if talk[0] == self.unit.nid and talk not in game.talk_hidden]) != 0):
                     talkee = [talk for talk in game.talk_options if talk[0] == self.unit.nid][0][1]
-                    render_text(surf, [self.font_name], [game.get_unit(talkee).name], ['new-white'], (96, 16 * true_idx + 24))
+                    render_text(surf, [self.font_name], [game.get_unit(talkee).name], [val_color], (96, 16 * true_idx + 24))
                 else:
-                    render_text(surf, [self.font_name], ['--'], ['new-white'], (111, 16 * true_idx + 24), HAlignment.RIGHT)
-                render_text(surf, [self.font_name], [text_funcs.translate('Talk')], ['new-white'], (72, 16 * true_idx + 24))
+                    render_text(surf, [self.font_name], ['--'], [val_color], (111, 16 * true_idx + 24), HAlignment.RIGHT)
+                render_text(surf, [self.font_name], [text_funcs.translate('Talk')], [lbl_color], (72, 16 * true_idx + 24))
                 desc = text_funcs.translate_and_text_evaluate('Talk_desc', unit=self.unit)
                 self.info_graph.register((96 + 72, 16 * true_idx + 24, 64, 16), desc, state)
 
             elif stat == 'LEAD':
-                render_text(surf, [self.font_name], [text_funcs.translate('Lead')], ['new-white'], (72, 16 * true_idx + 24))
+                render_text(surf, [self.font_name], [text_funcs.translate('Lead')], [lbl_color], (72, 16 * true_idx + 24))
                 desc = text_funcs.translate_and_text_evaluate('Lead_desc', unit=self.unit)
                 self.info_graph.register((96 + 72, 16 * true_idx + 24, 64, 16), desc, state)
 
@@ -817,10 +831,10 @@ class InfoMenuState(State):
 
                 build_groove(surf, (offset + 18, 10 + y), width - 24, perc)
                 pos = (offset + 7 + width//2, 4 + y)
-                rank_role = f'weapon_rank_{weapon_rank.nid}'
-                rank_font = rank_role if rank_role in FONT else ('ui_weapon_rank' if 'ui_weapon_rank' in FONT else ('rank' if 'rank' in FONT else self.font_name)
-                )
-                render_text(surf, [rank_font], [weapon_rank.nid], [None], pos, HAlignment.CENTER)
+                if weapon_rank:
+                    rank_role = f'weapon_rank_{weapon_rank.nid}'
+                    rank_font = rank_role if rank_role in FONT else ('ui_weapon_rank' if 'ui_weapon_rank' in FONT else ('rank' if 'rank' in FONT else self.font_name))
+                    render_text(surf, [rank_font], [weapon_rank.nid], [None], pos, HAlignment.CENTER)
                 self.info_graph.register((96 + pos[0] - width//2 - 8, 24 + pos[1], width, 16), "%s mastery level: %d" % (DB.weapons.get(weapon).name, value), 'supports_wlvl', first=(counter==0))
                 counter += 1
                 if counter >= len(wexp_to_draw):
@@ -920,7 +934,7 @@ class InfoMenuState(State):
             if skill_counter[skill.nid] > 1:
                 text = str(skill_counter[skill.nid])
                 render_text(
-                    surf, ['small'], [text], ['new-white'],
+                    surf, ['small'], [text], [None],
                     (icon_x + 12 - 4 * len(text), icon_y + 6)
                 )
 
@@ -1053,7 +1067,7 @@ class InfoMenuState(State):
                 self.info_graph.register((96 + x * width + 8, y * 16 + top, WINWIDTH - 120, 16), affinity_desc, 'supports_wlvl')
             render_text(surf, ['narrow'], [other_unit.name], [], (x * width + 22, y * 16 + top))
             highest_rank = pair.unlocked_ranks[-1]
-            render_text(surf, [self.font_name], [highest_rank], ['new-white'], (x * width + surf.get_width()/2 - 2, y * 16 + top), HAlignment.RIGHT)
+            render_text(surf, [self.font_name], [highest_rank], [self._info_color('yellow')], (x * width + surf.get_width()/2 - 2, y * 16 + top), HAlignment.RIGHT)
         return surf
 
     def draw_support_surf(self, surf):
@@ -1067,10 +1081,10 @@ class InfoMenuState(State):
         x_pos = 27 + 88 // 2
         text = str(fatigue) + '/' + str(max_fatigue)
         x_pos -= text_width(self.font_name, text)//2
-        render_text(surf, [self.font_name], [text], ['new-white'], (x_pos, WINHEIGHT - 17))
+        render_text(surf, [self.font_name], [text], [self._info_color('blue')], (x_pos, WINHEIGHT - 17))
         if fatigue >= max_fatigue:
             render_text(surf, [self.font_name], [str(fatigue)], ['red'], (x_pos, WINHEIGHT - 17))
-        render_text(surf, [self.font_name], [text_funcs.translate('Ftg')], ['new-white'], (8, WINHEIGHT - 17))
+        render_text(surf, [self.font_name], [text_funcs.translate('Ftg')], [self._info_color('yellow')], (8, WINHEIGHT - 17))
 
         return surf
 
@@ -1089,7 +1103,7 @@ class InfoMenuState(State):
             for idx, note in enumerate(my_notes):
                 category = note[0]
                 entries = note[1].split(',')
-                render_text(menu_surf, [self.font_name], [category], ['new-white'], (10, total_height))
+                render_text(menu_surf, [self.font_name], [category], [self._info_color('blue')], (10, total_height))
                 for entry in entries:
                     category_length = text_width(self.font_name, category)
                     left_pos = 64 if category_length <= 64 else (category_length + 8)

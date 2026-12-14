@@ -2,20 +2,18 @@ from app.constants import WINWIDTH, WINHEIGHT
 from app.data.database.database import DB
 
 from app.engine.sprites import SPRITES
-from app.engine.fonts import FONT
+from app.engine.fonts import FONT, get_font
 from app.engine.game_menus import menu_options
 from app.engine import menus, gui, base_surf, image_mods, text_funcs
 
 from app.engine.game_state import game
-
-RECORD_FONT = 'ui_record_book' if 'ui_record_book' in FONT else 'text'
 
 class RecordOption(menu_options.BasicOption):
     def __init__(self, idx, text):
         self.idx = idx
         self.level, self.turncount, self.mvp = text
         self.help_box = None
-        self.font = RECORD_FONT
+        self.font = 'ui_record_book'
         self.color = None
         self.ignore = False
 
@@ -57,7 +55,7 @@ class UnitRecordOption(RecordOption):
         self.idx = idx
         self.level, self.kills, self.damage, self.healing = text
         self.help_box = None
-        self.font = RECORD_FONT
+        self.font = 'ui_record_book'
         self.color = None
         self.ignore = False
 
@@ -70,17 +68,18 @@ class UnitRecordOption(RecordOption):
             level_name = level_prefab.name
         else:
             level_name = "???"
-        FONT['text'].blit(level_name, surf, (x + 4, y))
-        FONT['text-blue'].blit_right(str(self.kills), surf, (x + 114, y))
-        FONT['text-blue'].blit_right(str(self.damage), surf, (x + 164, y))
-        FONT['text-blue'].blit_right(str(self.healing), surf, (x + 210, y))
+        get_font('ui_record_book', 'text').blit(level_name, surf, (x + 4, y))
+        font_blue = get_font('ui_record_book-blue', 'text-blue')
+        font_blue.blit_right(str(self.kills), surf, (x + 114, y))
+        font_blue.blit_right(str(self.damage), surf, (x + 164, y))
+        font_blue.blit_right(str(self.healing), surf, (x + 210, y))
 
 class LevelRecordOption(RecordOption):
     def __init__(self, idx, text):
         self.idx = idx
         self.unit_nid, self.kills, self.damage, self.healing = text
         self.help_box = None
-        self.font = RECORD_FONT
+        self.font = 'ui_record_book'
         self.color = None
         self.ignore = False
 
@@ -93,11 +92,12 @@ class LevelRecordOption(RecordOption):
             unit_name = unit_prefab.name
         else:
             unit_name = "???"
-        FONT['text-yellow'].blit(str(self.idx + 1), surf, (x + 4, y))
-        FONT['text'].blit(unit_name, surf, (x + 34, y))
-        FONT['text-blue'].blit_right(str(self.kills), surf, (x + 114, y))
-        FONT['text-blue'].blit_right(str(self.damage), surf, (x + 164, y))
-        FONT['text-blue'].blit_right(str(self.healing), surf, (x + 210, y))
+        get_font('ui_record_book-yellow', 'text-yellow').blit(str(self.idx + 1), surf, (x + 4, y))
+        get_font('ui_record_book', 'text').blit(unit_name, surf, (x + 34, y))
+        font_blue = get_font('ui_record_book-blue', 'text-blue')
+        font_blue.blit_right(str(self.kills), surf, (x + 114, y))
+        font_blue.blit_right(str(self.damage), surf, (x + 164, y))
+        font_blue.blit_right(str(self.healing), surf, (x + 210, y))
 
 class RecordsDisplay(menus.Choice):
     """
@@ -149,15 +149,18 @@ class RecordsDisplay(menus.Choice):
 
         bg = base_surf.create_base_surf(self.get_menu_width(), 24, 'menu_bg_white')
         bg = image_mods.make_translucent(bg, 0.25)
-        FONT[f'{RECORD_FONT}-yellow'].blit(text_funcs.translate('Total Turns'), bg, (4, 4))
+        font_yellow = get_font('ui_record_book-yellow', 'text-yellow')
+        font_blue = get_font('ui_record_book-blue', 'text-blue')
+        font_base = get_font('ui_record_book', 'text')
+        font_yellow.blit(text_funcs.translate('Total Turns'), bg, (4, 4))
 
-        FONT[f'{RECORD_FONT}-blue'].blit_right(total_turns, bg, (92, 4))
-        FONT[f'{RECORD_FONT}-yellow'].blit(text_funcs.translate('Overall MVP'), bg, (100, 4))
+        font_blue.blit_right(total_turns, bg, (92, 4))
+        font_yellow.blit(text_funcs.translate('Overall MVP'), bg, (100, 4))
         unit = DB.units.get(overall_mvp)
         if unit:
-            FONT[RECORD_FONT].blit_right(unit.name, bg, (216, 4))
+            font_base.blit_right(unit.name, bg, (216, 4))
         else:
-            FONT[RECORD_FONT].blit_right('--', bg, (216, 4))
+            font_base.blit_right('--', bg, (216, 4))
         return bg
 
     def draw(self, surf, offset=None):
@@ -165,7 +168,7 @@ class RecordsDisplay(menus.Choice):
             offset = (0, 0)
         surf.blit(self.top_banner, (offset[0] + WINWIDTH//2 - self.top_banner.get_width()//2, offset[1] + 4))
         super().vert_draw(surf, offset)
-        FONT[f'{RECORD_FONT}-yellow'].blit(text_funcs.translate('record_header'), surf, (offset[0] + 12, offset[1] + 32))
+        get_font('ui_record_book-yellow', 'text-yellow').blit(text_funcs.translate('record_header'), surf, (offset[0] + 12, offset[1] + 32))
         return surf
 
 class UnitStats(RecordsDisplay):
@@ -196,7 +199,7 @@ class UnitStats(RecordsDisplay):
             unit_name = unit_prefab.name
         else:
             unit_name = "???"
-        FONT['chapter-grey'].blit_center(unit_name, bg, (bg.get_width()//2, 5))
+        get_font('chapter-grey', 'chapter').blit_center(unit_name, bg, (bg.get_width()//2, 5))
         return bg
 
     def draw(self, surf, offset=None):
@@ -204,7 +207,7 @@ class UnitStats(RecordsDisplay):
             offset = (0, 0)
         surf.blit(self.top_banner, (offset[0] + WINWIDTH//2 - self.top_banner.get_width()//2, offset[1] + 4))
         super().vert_draw(surf, offset)
-        FONT['text-yellow'].blit(text_funcs.translate('mvp_record_header'), surf, (offset[0] + 12, offset[1] + 32))
+        get_font('ui_record_book-yellow', 'text-yellow').blit(text_funcs.translate('mvp_record_header'), surf, (offset[0] + 12, offset[1] + 32))
         return surf
 
 class MVPDisplay(RecordsDisplay):
@@ -229,7 +232,7 @@ class MVPDisplay(RecordsDisplay):
             offset = (0, 0)
         surf.blit(self.top_banner, (offset[0] + WINWIDTH//2 - self.top_banner.get_width()//2, offset[1] + 4))
         super().vert_draw(surf, offset)
-        FONT['text-yellow'].blit(text_funcs.translate('unit_record_header'), surf, (offset[0] + 12, offset[1] + 32))
+        get_font('ui_record_book-yellow', 'text-yellow').blit(text_funcs.translate('unit_record_header'), surf, (offset[0] + 12, offset[1] + 32))
         return surf
 
 
@@ -267,7 +270,7 @@ class ChapterStats(RecordsDisplay):
             level_name = level_prefab.name
         else:
             level_name = "???"
-        FONT['chapter-grey'].blit_center(level_name, bg, (bg.get_width()//2, 4))
+        get_font('chapter-grey', 'chapter').blit_center(level_name, bg, (bg.get_width()//2, 4))
         return bg
 
     def draw(self, surf, offset=None):
@@ -275,5 +278,5 @@ class ChapterStats(RecordsDisplay):
             offset = (0, 0)
         surf.blit(self.top_banner, (offset[0] + WINWIDTH//2 - self.top_banner.get_width()//2, offset[1] + 4))
         super().vert_draw(surf, offset)
-        FONT['text-yellow'].blit(text_funcs.translate('unit_record_header'), surf, (offset[0] + 12, offset[1] + 32))
+        get_font('ui_record_book-yellow', 'text-yellow').blit(text_funcs.translate('unit_record_header'), surf, (offset[0] + 12, offset[1] + 32))
         return surf

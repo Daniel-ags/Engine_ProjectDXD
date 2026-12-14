@@ -2,7 +2,7 @@ from app.constants import WINWIDTH, WINHEIGHT
 from app.data.database.database import DB
 
 from app.engine.sound import get_sound_thread
-from app.engine.fonts import FONT
+from app.engine.fonts import FONT, get_font
 from app.engine.game_menus import menu_options
 from app.engine.info_menu import multi_desc
 from app.engine.state import MapState
@@ -20,8 +20,8 @@ class SkillOption(menu_options.BasicOption):
         self.idx = idx
         self.skill = skill
         self.help_box = None
-        self.font = 'text'
-        self.color = 'white'
+        self.font = 'ui_choice' if 'ui_choice' in FONT else 'text'
+        self.color = None
         self.ignore = False
 
     def get(self):
@@ -34,16 +34,15 @@ class SkillOption(menu_options.BasicOption):
         self.skill = skill
 
     def width(self):
-        return FONT[self.font].width(self.skill.name) + 24
+        return get_font(self.font).width(self.skill.name) + 24
 
     def height(self):
         return 16
 
     def get_color(self):
-        main_color = 'grey'
-        if not self.ignore and self.color:
-            main_color = self.color
-        return main_color
+        if self.ignore:
+            return 'grey'
+        return self.color
 
     def get_help_box(self):
         owner = game.get_unit(self.skill.owner_nid)
@@ -60,7 +59,7 @@ class SkillOption(menu_options.BasicOption):
         if icon:
             surf.blit(icon, (x + 2, y))
         color = self.get_color()
-        FONT[self.font].blit(self.skill.name, surf, (x + 20, y), color)
+        get_font(self.font).blit(self.skill.name, surf, (x + 20, y), color)
 
 class FeatChoice(menus.Table):
     def create_options(self, options, info_desc=None):
@@ -146,9 +145,10 @@ class FeatChoiceState(MapState):
 
     def draw_label(self, surf):
         label = text_funcs.translate('Feat Choice')
-        label_width = FONT['text'].width(label) + 16
+        label_font = get_font('ui_choice', 'text')
+        label_width = label_font.width(label) + 16
         bg_surf = base_surf.create_base_surf(label_width, 24)
-        FONT['text'].blit_center(label, bg_surf, (bg_surf.get_width()//2, 4))
+        label_font.blit_center(label, bg_surf, (bg_surf.get_width()//2, 4))
         surf.blit(bg_surf, (0, 0))
 
     def draw(self, surf):

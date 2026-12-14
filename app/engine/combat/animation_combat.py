@@ -18,7 +18,7 @@ from app.engine.combat.base_combat import BaseCombat
 from app.engine.combat.map_combat import MapCombat
 from app.engine.combat.mock_combat import MockCombat
 from app.engine.combat.solver import CombatPhaseSolver
-from app.engine.fonts import FONT
+from app.engine.fonts import FONT, get_font
 from app.engine.game_state import game
 from app.engine.health_bar import CombatHealthBar
 from app.engine.objects.item import ItemObject
@@ -32,9 +32,6 @@ from app.utilities import utils
 from app.utilities.typing import NID
 from app.utilities.enums import HAlignment
 from app.engine.combat.utils import resolve_weapon
-
-
-COMBAT_FONT = 'ui_combat'
 
 
 class AnimationCombat(BaseCombat, MockCombat):
@@ -633,14 +630,15 @@ class AnimationCombat(BaseCombat, MockCombat):
 
     def initial_paint_setup(self):
         crit_flag = DB.constants.value('crit')
+        combat_font = 'ui_combat' if 'ui_combat' in FONT else 'text'
         # Left
         left_color = self.get_color(self.left.team)
         # Name tag
         self.left_name = SPRITES.get('combat_name_left_' + left_color).copy()
-        if text_width(COMBAT_FONT, self.left.name) > 52:
+        if text_width(combat_font, self.left.name) > 52:
             font = 'narrow'
         else:
-            font = COMBAT_FONT
+            font = combat_font
         render_text(self.left_name, [font], [self.left.name], ['brown'], (30, 8), HAlignment.CENTER)
         # Partner name tag
         if self.lp_battle_anim:
@@ -649,10 +647,10 @@ class AnimationCombat(BaseCombat, MockCombat):
             else:
                 ln = game.get_unit(self.left.traveler).name
             self.lp_name = SPRITES.get('combat_name_left_' + left_color).copy()
-            if text_width(COMBAT_FONT, ln) > 52:
+            if text_width(combat_font, ln) > 52:
                 font = 'narrow'
             else:
-                font = COMBAT_FONT
+                font = combat_font
             render_text(self.lp_name, [font], [ln], ['brown'], (30, 8), HAlignment.CENTER)
         # Bar
         if crit_flag:
@@ -661,20 +659,20 @@ class AnimationCombat(BaseCombat, MockCombat):
             self.left_bar = SPRITES.get('combat_main_left_' + left_color).copy()
         if self.left_item:
             name = self.left_item.name
-            if text_width(COMBAT_FONT, name) > 56:
+            if text_width(combat_font, name) > 56:
                 font = 'narrow'
             else:
-                font = COMBAT_FONT
+                font = combat_font
             render_text(self.left_bar, [font], [name], ['brown'], (WINWIDTH//4 + 31, 5 + (8 if crit_flag else 0)), HAlignment.CENTER)
 
         # Right
         right_color = self.get_color(self.right.team)
         # Name tag
         self.right_name = SPRITES.get('combat_name_right_' + right_color).copy()
-        if text_width(COMBAT_FONT, self.right.name) > 52:
+        if text_width(combat_font, self.right.name) > 52:
             font = 'narrow'
         else:
-            font = COMBAT_FONT
+            font = combat_font
         render_text(self.right_name, [font], [self.right.name], ['brown'], (36, 8), HAlignment.CENTER)
         if self.rp_battle_anim:
             if self.right.strike_partner:
@@ -682,10 +680,10 @@ class AnimationCombat(BaseCombat, MockCombat):
             else:
                 rn = game.get_unit(self.right.traveler).name
             self.rp_name = SPRITES.get('combat_name_right_' + right_color).copy()
-            if text_width(COMBAT_FONT, rn) > 52:
+            if text_width(combat_font, rn) > 52:
                 font = 'narrow'
             else:
-                font = COMBAT_FONT
+                font = combat_font
             render_text(self.rp_name, [font], [rn], ['brown'], (36, 8), HAlignment.CENTER)
         # Bar
         if crit_flag:
@@ -694,10 +692,10 @@ class AnimationCombat(BaseCombat, MockCombat):
             self.right_bar = SPRITES.get('combat_main_right_' + right_color).copy()
         if self.right_item:
             name = self.right_item.name
-            if text_width(COMBAT_FONT, name) > 56:
+            if text_width(combat_font, name) > 56:
                 font = 'narrow'
             else:
-                font = COMBAT_FONT
+                font = combat_font
             render_text(self.right_bar, [font], [name], ['brown'], (WINWIDTH//4 - 13, 5 + (8 if crit_flag else 0)), HAlignment.CENTER)
 
         # Platforms
@@ -1246,13 +1244,12 @@ class AnimationCombat(BaseCombat, MockCombat):
             right_gauge = None
             left_gauge = None
             left_gauge = SPRITES.get('guard_' + left_color).copy()
-            font = FONT.get('combat_numbers', FONT['number_small2'])
+            num_font = get_font('combat_numbers', 'number_small2')
             text = str(self.left.get_guard_gauge()) + '-' + str(self.left.get_max_guard_gauge())
-            font.blit_center(text, left_gauge, (18, -1))
+            num_font.blit_center(text, left_gauge, (18, -1))
             right_gauge = SPRITES.get('guard_' + right_color).copy()
-            font = FONT.get('combat_numbers', FONT['number_small2'])
             text = str(self.right.get_guard_gauge()) + '-' + str(self.right.get_max_guard_gauge())
-            font.blit_center(text, right_gauge, (18, -1))
+            num_font.blit_center(text, right_gauge, (18, -1))
             # Pair up info
             if right_gauge:
                 combat_surf.blit(right_gauge, (right_pos_x, WINHEIGHT - 52 + (bar_trans - self.bar_offset * bar_trans) + self.shake_offset[1]))
@@ -1300,7 +1297,7 @@ class AnimationCombat(BaseCombat, MockCombat):
                 damage = str(stats[1])
             if DB.constants.value('crit') and stats[2] is not None:
                 crit = str(utils.clamp(stats[2], 0, 100))
-        num_font = FONT.get('combat_numbers', FONT['number_small2'])
+        num_font = get_font('combat_numbers', 'number_small2')
         num_font.blit_right(hit, surf, (right, top))
         num_font.blit_right(damage, surf, (right, top + 8))
         if DB.constants.value('crit'):

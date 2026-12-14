@@ -115,7 +115,7 @@ class BaseOption(IMenuOption[T]):
 
 class TextOption(BaseOption[str]):
     def __init__(self, idx: int, value: str, display_value: str | None = None, width: int = 0,
-                 height: int = 0, ignore: bool = False, font: NID = 'text', text_color: NID = 'white',
+                 height: int = 0, ignore: bool = False, font: NID = 'text', text_color: Optional[NID] = None,
                  align: HAlignment = HAlignment.LEFT):
         super().__init__(idx, value, display_value, width, height, ignore)
         self._disp_value = text_funcs.translate(display_value or value)
@@ -140,12 +140,13 @@ class TextOption(BaseOption[str]):
 
     def draw(self, surf, x, y):
         blit_loc = anchor_align(x, self.width(), self._align, (5, 5)), y
+        color = self.get_color()
         render_text(surf, [self._font], [self._disp_value], [
-                    self.get_color()], blit_loc, self._align)
+                    color], blit_loc, self._align)
 
 
 class NarrowOption(TextOption):
-    def __init__(self, idx: int, value: str, display_value: str | None = None, width: int = 0, height: int = 0, ignore: bool = False, font: NID = 'text', text_color: NID = 'white', align: HAlignment = HAlignment.LEFT):
+    def __init__(self, idx: int, value: str, display_value: str | None = None, width: int = 0, height: int = 0, ignore: bool = False, font: NID = 'text', text_color: Optional[NID] = None, align: HAlignment = HAlignment.LEFT):
         super().__init__(idx, value, display_value, width,
                          height, ignore, font, text_color, align)
 
@@ -154,7 +155,7 @@ class NarrowOption(TextOption):
 
 
 class NullOption(BaseOption[None]):
-    def __init__(self, idx: int, display_text: str = 'Nothing', width: int = 0, font: NID = 'text', text_color: NID = 'white', align: HAlignment = HAlignment.LEFT):
+    def __init__(self, idx: int, display_text: str = 'Nothing', width: int = 0, font: NID = 'text', text_color: Optional[NID] = None, align: HAlignment = HAlignment.LEFT):
         super().__init__(idx, None, display_text, width)
         self._align = align
         self._color = text_color

@@ -9,7 +9,7 @@ from app.data.database.database import DB
 from app.data.database.units import UnitPrefab
 
 from app.engine.sprites import SPRITES
-from app.engine.fonts import FONT
+from app.engine.fonts import FONT, get_font
 from app.engine.sound import get_sound_thread
 from app.engine.input_manager import get_input_manager
 from app.engine import engine, image_mods, icons, help_menu, item_system, gui, item_funcs, text_funcs, dialog
@@ -41,9 +41,11 @@ def draw_unit_top(surf, topleft, unit):
         elif unit.portrait_nid:
             portrait_nid = unit.portrait_nid
             icons.draw_chibi(surf, portrait_nid, (x + 3, y - 35))
-        FONT['text'].blit_center(unit.name, surf, (x + 68, y - 35))
-        FONT['text-blue'].blit_right(str(unit.level), surf, (x + 72, y - 19))
-        FONT['text-blue'].blit_right(str(unit.exp), surf, (x + 97, y - 19))
+        prep_font = get_font('ui_prep', 'text')
+        prep_blue = get_font('ui_prep-blue', 'text-blue')
+        prep_font.blit_center(unit.name, surf, (x + 68, y - 35))
+        prep_blue.blit_right(str(unit.level), surf, (x + 72, y - 19))
+        prep_blue.blit_right(str(unit.exp), surf, (x + 97, y - 19))
 
 def make_bg_surf(shimmer):
     bg_surf = create_base_surf(104, 16 * DB.constants.total_items() + 8, 'menu_bg_base')
@@ -107,15 +109,17 @@ def draw_unit_bexp(surf, topleft, unit, new_exp, new_bexp, current_bexp, include
 
         # Blit bonus exp
         button_right = SPRITES.get('buttons').subsurface(1, 19, 13, 12)
-        FONT['text-blue'].blit('Current/New EXP', surf, (topleft[0] + 2, topleft[1] + 4))
-        FONT['text'].blit(str(unit.exp), surf, (topleft[0] + 2, topleft[1] + 20))
+        prep_font = get_font('ui_prep', 'text')
+        prep_blue = get_font('ui_prep-blue', 'text-blue')
+        prep_blue.blit('Current/New EXP', surf, (topleft[0] + 2, topleft[1] + 4))
+        prep_font.blit(str(unit.exp), surf, (topleft[0] + 2, topleft[1] + 20))
         surf.blit(button_right, (topleft[0] + 20, topleft[1] + 23))
-        FONT['text'].blit(str(new_exp), surf, (topleft[0] + 35, topleft[1] + 20))
+        prep_font.blit(str(new_exp), surf, (topleft[0] + 35, topleft[1] + 20))
 
-        FONT['text-blue'].blit('Current/New BEXP', surf, (topleft[0] + 2, topleft[1] + 36))
-        FONT['text'].blit(str(current_bexp), surf, (topleft[0] + 2, topleft[1] + 52))
+        prep_blue.blit('Current/New BEXP', surf, (topleft[0] + 2, topleft[1] + 36))
+        prep_font.blit(str(current_bexp), surf, (topleft[0] + 2, topleft[1] + 52))
         surf.blit(button_right, (topleft[0] + 42, topleft[1] + 55))
-        FONT['text'].blit(str(new_bexp), surf, (topleft[0] + 57, topleft[1] + 52))
+        prep_font.blit(str(new_bexp), surf, (topleft[0] + 57, topleft[1] + 52))
 
 class Cursor():
     # The rows of a menu are this many pixels apart
@@ -727,7 +731,7 @@ class Choice(Simple):
             if self.scroll <= self.current_index < self.scroll + self.limit and self.takes_input and self.draw_cursor:
                 self.cursor.draw(surf, left, list_top + self._row_top(self.current_index, self.scroll))
         else:
-            FONT['text-grey'].blit("Nothing", surf, (self.topleft[0] + 16, self.topleft[1] + 4))
+            get_font('ui_choice-grey', 'text-grey').blit("Nothing", surf, (self.topleft[0] + 16, self.topleft[1] + 4))
         return surf
 
     def horiz_draw(self, surf):
@@ -759,7 +763,7 @@ class Choice(Simple):
 
                 running_width += choice.width() + 8
         else:
-            FONT['text-grey'].blit("Nothing", bg_surf, (self.topleft[0] + 8, self.topleft[1] + 4))
+            get_font('ui_choice-grey', 'text-grey').blit("Nothing", bg_surf, (self.topleft[0] + 8, self.topleft[1] + 4))
         return surf
 
     # For mouse handling
@@ -1086,8 +1090,9 @@ class Trade(Simple):
         # Draw trade names
         surf.blit(self.trade_name_surf, (-4, -1))
         surf.blit(self.trade_name_surf, (WINWIDTH - self.trade_name_surf.get_width() + 4, -1))
-        FONT['text'].blit(self.owner.name, surf, (24 - FONT['text'].width(self.owner.name)//2, 0))
-        FONT['text'].blit(self.partner.name, surf, (WINWIDTH - 24 - FONT['text'].width(self.partner.name)//2, 0))
+        name_font = get_font('ui_choice', 'text')
+        name_font.blit(self.owner.name, surf, (24 - name_font.width(self.owner.name)//2, 0))
+        name_font.blit(self.partner.name, surf, (WINWIDTH - 24 - name_font.width(self.partner.name)//2, 0))
 
         # Draw Portraits
         # Owner
@@ -1425,24 +1430,25 @@ class Table(Simple):
                 if self.mode == 'objective_menu':
                     win_con = game.level.objective['win']
                     win_count = str(win_con).count(',')
+                    obj_yellow = get_font('ui_choice-yellow', 'text-yellow')
                     if idx + (self.scroll * self.columns) < self.takes_input:
                         surf.blit(SPRITES.get('lowlight'), (topleft[0] + 2, topleft[1] + 12))
-                        FONT['text-yellow'].blit("Win Conditions", surf, (topleft[0] + 4, topleft[1] + 4))
+                        obj_yellow.blit("Win Conditions", surf, (topleft[0] + 4, topleft[1] + 4))
                         surf.blit(SPRITES.get('lowlight'), (topleft[0] + 2, topleft[1] + 44 + win_count * 16))
-                        FONT['text-yellow'].blit("Loss Conditions", surf, (topleft[0] + 4, topleft[1] + 36 + win_count * 16))
+                        obj_yellow.blit("Loss Conditions", surf, (topleft[0] + 4, topleft[1] + 36 + win_count * 16))
                         if win_count > 3:
                             surf.blit(SPRITES.get('lowlight'), (topleft[0] + 2, topleft[1] + 12))
-                            FONT['text-yellow'].blit("Win Conditions", surf, (topleft[0] + 4, topleft[1] + 4))
+                            obj_yellow.blit("Win Conditions", surf, (topleft[0] + 4, topleft[1] + 4))
                     elif idx + (self.scroll * self.columns) == self.current_index and self.takes_input:
                         if self.current_index <= 6:
                             surf.blit(SPRITES.get('lowlight'), (topleft[0] + 2, topleft[1] + 12 + (win_count - self.scroll + 2) * 16))
-                            FONT['text-yellow'].blit("Loss Conditions", surf, (topleft[0] + 4, topleft[1] + 4 + (win_count - self.scroll + 2) * 16))
+                            obj_yellow.blit("Loss Conditions", surf, (topleft[0] + 4, topleft[1] + 4 + (win_count - self.scroll + 2) * 16))
                         elif self.current_index > 6 and win_count >= self.scroll - 2:
                             surf.blit(SPRITES.get('lowlight'), (topleft[0] + 2, topleft[1] + 12 + (win_count - self.scroll + 2) * 16))
-                            FONT['text-yellow'].blit("Loss Conditions", surf, (topleft[0] + 4, topleft[1] + 4 + (win_count - self.scroll + 2) * 16))
+                            obj_yellow.blit("Loss Conditions", surf, (topleft[0] + 4, topleft[1] + 4 + (win_count - self.scroll + 2) * 16))
                     choice.draw(surf, left, top)
         else:
-            FONT['text-grey'].blit("Nothing", bg_surf, (topleft[0] + 16, topleft[1] + 4))
+            get_font('ui_choice-grey', 'text-grey').blit("Nothing", bg_surf, (topleft[0] + 16, topleft[1] + 4))
 
     def _scroll_distance(self, old_scroll: int, new_scroll: int) -> int:
         return (new_scroll - old_scroll) * max(option.height() for option in self.options)
@@ -1782,7 +1788,8 @@ class Convoy():
 
     def draw(self, surf):
         surf.blit(self.trade_name_surf, (-4, -1))
-        FONT['text'].blit(self.owner.name, surf, (24 - FONT['text'].width(self.owner.name)//2, 0))
+        name_font = get_font('ui_choice', 'text')
+        name_font.blit(self.owner.name, surf, (24 - name_font.width(self.owner.name)//2, 0))
 
         # Draw Portrait to left of menu
         # Owner
@@ -1822,7 +1829,7 @@ class Convoy():
             unit_str = "Owner: %s" % unit.name
         else:
             unit_str = "Owner: ---"
-        FONT['text'].blit(unit_str, surf, (160, 4))
+        get_font('ui_choice', 'text').blit(unit_str, surf, (160, 4))
 
         self.left_arrow.draw(surf)
         self.right_arrow.draw(surf)
@@ -2238,7 +2245,7 @@ class KeyboardMenu(Table):
         surf.blit(self.backsurf, (0, 0))
 
         if self.header:
-            FONT['text-blue'].blit(self.header, surf, (3, 2))
+            get_font('ui_choice-blue', 'text-blue').blit(self.header, surf, (3, 2))
 
         draw_scroll_bar = False
         if len(self.options) > self.rows * self.columns:
@@ -2267,15 +2274,15 @@ class KeyboardMenu(Table):
                     self.cursor.draw(surf, left, top)
 
         else:
-            FONT['text-grey'].blit("Nothing", surf, (self.topleft[0] + 16, self.topleft[1] + 4))
+            get_font('ui_choice-grey', 'text-grey').blit("Nothing", surf, (self.topleft[0] + 16, self.topleft[1] + 4))
 
-        FONT['text'].blit(self.name, surf, (6, 20))
+        get_font('ui_choice', 'text').blit(self.name, surf, (6, 20))
 
         if len(self.name) < self.character_limit:
             self.draw_underscore(surf)
 
     def draw_underscore(self, surf):
-        size = FONT['text'].size(self.name)
+        size = get_font('ui_choice', 'text').size(self.name)
         left = 6 + size[0]
         top = 17 + size[1]
         underscore = SPRITES.get('Underscore')
@@ -2311,7 +2318,8 @@ class PrepGBA(Choice):
         desc = self.info[self.current_index] or ''
         desc = desc.replace('{comma}', ',')    # temporary until someone add {comma} to text formatting commands
 
-        self.dlg = dialog.Dialog(desc, font_type='text', num_lines=5, draw_cursor=False, speed=0)
+        desc_font = 'ui_prep' if 'ui_prep' in FONT else 'text'
+        self.dlg = dialog.Dialog(desc, font_type=desc_font, num_lines=5, draw_cursor=False, speed=0)
         self.dlg.position = utils.tuple_add(self.topleft, (72, -4))
         self.dlg.text_width = 120
 
@@ -2347,7 +2355,7 @@ class PrepGBA(Choice):
 
                 running_height += choice.height()
         else:
-            FONT['text-grey'].blit("Nothing", surf, (self.topleft[0] + 16, self.topleft[1] + 4))
+            get_font('ui_choice-grey', 'text-grey').blit("Nothing", surf, (self.topleft[0] + 16, self.topleft[1] + 4))
 
         if not self.dlg:
             self._update_info_desc()
@@ -2373,7 +2381,7 @@ class PrepGBA(Choice):
         chp_height = chp_height - (chp_height % 8)
 
         obj_bg = "menu_bg_base"
-        obj_font = 'text'
+        obj_font = 'ui_prep' if 'ui_prep' in FONT else 'text'
         obj_width = FONT[obj_font].width(obj) + 32
         obj_width = obj_width - (obj_width % 8)
         obj_width = max(obj_width, chp_width + 24)
@@ -2467,7 +2475,7 @@ class VisualOption(menu_options.BasicOption):
 
     def draw(self, surf, x, y):
         # Texto centralizado em relação à altura total da linha
-        text_y = y + (self.ROW_HEIGHT - FONT['text'].height) // 2
+        text_y = y + (self.ROW_HEIGHT - get_font(self.font, 'text').height) // 2
         if self.decoration is not None and self.deco_width > 0:
             self.draw_decoration(surf, x, y)
             super().draw(surf, x + self.deco_width + self.deco_spacing, text_y)
@@ -2549,7 +2557,7 @@ class VisualChoice(Choice):
 import math
 from typing import List, Optional, Tuple, Union
 import pygame
-from app.engine.fonts import FONT
+from app.engine.fonts import FONT, get_font
 from app.engine.sound import get_sound_thread
 
 

@@ -10,7 +10,7 @@ from app.constants import (FPS, TILEHEIGHT, TILEWIDTH, TILEX, TILEY,
 from app.data.database.database import DB
 from app.engine import (combat_calcs, engine, icons, item_system,
                         skill_system, unit_funcs, text_funcs)
-from app.engine.fonts import FONT
+from app.engine.fonts import FONT, get_font
 from app.engine.game_counters import ANIMATION_COUNTERS
 from app.engine.game_state import game
 from app.engine.sound import get_sound_thread
@@ -251,9 +251,10 @@ class CombatHealthBar(HealthBar):
         return surf
 
     def draw(self, surf, left, top):
-        font = FONT.get('health_bar', FONT['number_small2'])
-        if self.big_number():
-            font = FONT.get('number_big2', font)
+        font = get_font('health_bar', 'number_small2')
+        if self.big_number() and font.font_info.nid == 'number_small2' and 'number_big2' in FONT:
+            big_key = f'number_big2-{font.default_color}' if font.default_color else 'number_big2'
+            font = get_font(big_key, 'number_big2')
         if self.displayed_val <= 240:
             font.blit_right(str(self.displayed_val), surf, (left, top - 4))
         else:
@@ -325,9 +326,10 @@ class MapCombatBar(MultiGenericBar):
 
         # Display Numbers
         if self.display_numbers:
-            font = FONT['number_small2']
-            if self.transition_flag:
-                font = FONT['number_big2']
+            font = get_font('health_bar', 'number_small2')
+            if self.transition_flag and font.font_info.nid == 'number_small2' and 'number_big2' in FONT:
+                big_key = f'number_big2-{font.default_color}' if font.default_color else 'number_big2'
+                font = get_font(big_key, 'number_big2')
 
             # Calculate Stats on Bars
             y = self.offset_y - 5
@@ -449,7 +451,7 @@ class MapCombatInfo():
         self.skill_icons.append(skill_icon)
 
     def _blit_hit_and_mt(self, surf):
-        num_font = FONT.get('combat_numbers', FONT['number_small2'])
+        num_font = get_font('combat_numbers', 'number_small2')
         # Blit hit
         if self.hit is not None:
             hit = str(utils.clamp(self.hit, 0, 100))
@@ -467,7 +469,7 @@ class MapCombatInfo():
         return surf
 
     def _blit_crt_and_grd(self, surf):
-        num_font = FONT.get('combat_numbers', FONT['number_small2'])
+        num_font = get_font('combat_numbers', 'number_small2')
         # Blit crit
         if self.crt is not None:
             crit = str(utils.clamp(self.crt, 0, 100))
@@ -593,9 +595,10 @@ class MapCombatInfo():
         bg_surf.blit(self.bg_surf, (0, 0))
 
         # Name
-        name_width = FONT['text_numbers'].size(self.unit.name)[0]
+        name_font = get_font('ui_combat', 'text_numbers')
+        name_width = name_font.size(self.unit.name)[0]
         position = width - name_width - 4, 3
-        FONT['text_numbers'].blit(self.unit.name, bg_surf, position)
+        name_font.blit(self.unit.name, bg_surf, position)
 
         # Item
         if self.item:

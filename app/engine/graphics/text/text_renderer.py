@@ -6,7 +6,7 @@ from typing import List, Tuple, Optional
 from app.engine import engine
 from app.engine.fonts import FONT
 from app.engine.icons import draw_icon_by_alias
-from app.engine.graphics.text.styled_text_parser import parse_styled_text
+from app.engine.graphics.text.styled_text_parser import INLINE_FONT_ALIASES, parse_styled_text
 from app.utilities.enums import HAlignment
 from app.utilities.typing import NID
 
@@ -67,6 +67,7 @@ def rendered_text_width(fonts: List[NID], texts: List[str]) -> int:
                 tag_font = font_history_stack.pop() if font_history_stack else base_font
             else:
                 font_history_stack.append(curr_font)
+                tag_font = INLINE_FONT_ALIASES.get(tag_font, tag_font)
             text_stack.append(curr_text[tag_end:])
             curr_text = curr_text[:tag_start]
             if tag_font in FONT or tag_font == 'icon':
@@ -197,7 +198,9 @@ def render_text(surf: engine.Surface, fonts: List[NID], texts: List[str],
             if '/' in tag_font:
                 tag_font, tag_color = font_history_stack.pop() if font_history_stack else (base_font, None)
             else:
-                if tag_font in FONT or tag_font == 'icon':
+                resolved_font = INLINE_FONT_ALIASES.get(tag_font, tag_font)
+                if resolved_font in FONT or resolved_font == 'icon':
+                    tag_font = resolved_font
                     tag_color = curr_color
                 else:
                     tag_color = tag_font

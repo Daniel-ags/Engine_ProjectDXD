@@ -360,13 +360,11 @@ class TitleModeState(State):
             option = self.menu.get_current()
             text = option + '_desc'
             text = text_funcs.translate_and_text_evaluate(text, self=option)
-            self.dialog = dialog.Dialog(text, num_lines=4, draw_cursor=False)
+            desc_font = 'ui_choice' if 'ui_choice' in FONT else 'text'
+            desc_color = FONT[desc_font].default_color if desc_font in FONT and FONT[desc_font].default_color else 'white'
+            self.dialog = dialog.Dialog(text, num_lines=4, draw_cursor=False, font_type=desc_font, font_color=desc_color)
             self.dialog.position = (140, 34)
             self.dialog.text_width = WINWIDTH - 142 - 12
-            self.dialog.font = FONT['text']
-            self.dialog.font_type = 'text'
-            self.dialog.font_color = 'white'
-            self.dialog.reformat()
 
     def take_input(self, event):
         first_push = self.fluid.update()

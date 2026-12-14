@@ -181,7 +181,9 @@ class BmpFont():
             c_info = self.chartable[c]
             cx, cy, cwidth = c_info.x, c_info.y, c_info.char_width
         elif self.fallback_font:
-            return self.fallback_font.render_char(c, tuple(self.font_info.primary_color(color)), tuple(self.font_info.secondary_color(color)))
+            primary = self.font_info.primary_color(color) or self.font_info.primary_color(self.default_color) or (248, 248, 248, 255)
+            secondary = self.font_info.secondary_color(color) or self.font_info.secondary_color(self.default_color) or (40, 40, 40, 255)
+            return self.fallback_font.render_char(c, tuple(primary), tuple(secondary))
         else:
             cx, cy, cwidth = 0, 0, 8
         base_surf = self.surfaces.get(color, self.surfaces[self.default_color])
