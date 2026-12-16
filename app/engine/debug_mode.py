@@ -23,7 +23,7 @@ class DebugState(MapState):
     backspace_time: int = 80  # ms
     current_command: str = ''
     commands = config.get_debug_commands()
-    bg = SPRITES.get('debug_bg').convert_alpha()
+    bg = engine.convert_alpha_surface(SPRITES.get('debug_bg'))
     quit_commands: List[str] = ['q', 'exit', '']
 
     def begin(self):

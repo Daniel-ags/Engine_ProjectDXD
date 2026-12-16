@@ -132,6 +132,7 @@ class GameState():
         self.talk_options: List[Tuple[NID, NID]] = []
         self.talk_hidden: Set[Tuple[NID, NID]] = set()
         self.base_convos: Dict[NID, bool] = {}
+        self.active_ui_huds: List[Dict[str, Any]] = []
         self.action_log: turnwheel.ActionLog = None
         self.events: EventManager = None
         self.map_sprite_registry: Dict[NID, unit_sprite.MapSprite] = {}
@@ -184,6 +185,7 @@ class GameState():
         self.roam_info.clear()
 
         self.speak_styles = speak_style.SpeakStyleLibrary()
+        self.active_ui_huds = []
 
     def load_states(self, starting_states):
         self.state.load_states(starting_states)
@@ -208,6 +210,7 @@ class GameState():
         self._current_level = None
         self.roam_info.clear()
         self.game_vars.clear()
+        self.active_ui_huds = []
 
         # Set up random seed
         if cf.SETTINGS['random_seed'] >= 0:
@@ -433,6 +436,7 @@ class GameState():
                   'bounds': self.board.bounds if self.board else None,
                   'fog_state': self.board.previously_visited_tiles.copy() if self.board else None,
                   'roam_info': copy.copy(self.roam_info),
+                  'active_ui_huds': copy.deepcopy(self.active_ui_huds),
                   }
         meta_dict = {'playtime': self.playtime,
                      'realtime': time.time(),
@@ -552,6 +556,7 @@ class GameState():
             static_random.set_combat_random_state(s_dict['current_random_state'])
 
         self.roam_info = s_dict.get('roam_info', RoamInfo())
+        self.active_ui_huds = copy.deepcopy(s_dict.get('active_ui_huds', []))
 
         if s_dict['level']:
             logging.info("Loading Level...")

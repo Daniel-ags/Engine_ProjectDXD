@@ -336,6 +336,13 @@ class IdBoxOriginTests(EditorUndoTestCase):
         self.rename(NewCreditDatabase, 'New Credit', 'Credit2')
         self.assertIsNotNone(DB.credit.get('Credit2'))
 
+    def test_ui_screen(self):
+        from app.editor.ui_editor.ui_tab import UIScreenDatabase
+        DB.ui_screens.create_new(DB)
+        self.history.clear()
+        self.rename(UIScreenDatabase, 'New UI Screen', 'RenamedUI')
+        self.assertIsNotNone(DB.ui_screens.get('RenamedUI'))
+
     def test_class(self):
         from app.editor.class_editor.new_class_tab import NewClassDatabase
         self.rename(NewClassDatabase, 'Eirika_Lord', 'Lord2')

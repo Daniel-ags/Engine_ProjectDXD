@@ -10,7 +10,7 @@ from app.engine.game_state import game
 class GameOverState(State):
     name = 'game_over'
 
-    game_over_fade = SPRITES.get('game_over_fade').convert_alpha()
+    game_over_fade = engine.convert_alpha_surface(SPRITES.get('game_over_fade'))
 
     def start(self):
         """
@@ -54,6 +54,39 @@ class GameOverState(State):
 
     def draw(self, surf):
         engine.fill(surf, (0, 0, 0))
+        if DB.ui_screens and DB.ui_screens.find_by_target('game_over'):
+            from app.engine.ui import DEFAULT_RENDERER, build_game_over_context, get_runtime_viewport
+            ctx = build_game_over_context(
+                game,
+                phase_state=getattr(self, 'state', 'stasis'),
+                text_transparency=getattr(self, 'text_transparency', 0.0),
+            )
+
+            def _bg(dest, _rect, _elem, _ctx):
+                if getattr(self, 'bg', None):
+                    self.bg.draw(dest)
+
+            def _title_sprite(dest, rect, _elem, _ctx):
+                t_surf = getattr(self, 'text_surf', None)
+                if t_surf is not None:
+                    ts = image_mods.make_translucent(t_surf, getattr(self, 'text_transparency', 0.0))
+                    dest.blit(ts, (rect[0] + (rect[2] - ts.get_width()) // 2,
+                                   rect[1] + (rect[3] - ts.get_height()) // 2))
+
+            def _fade_overlay(dest, rect, _elem, _ctx):
+                dest.blit(self.game_over_fade, (rect[0], rect[1]))
+
+            rendered = DEFAULT_RENDERER.render_target(
+                'game_over', ctx,
+                viewport=get_runtime_viewport(game),
+                slot_renderers={'background': _bg, 'title_sprite': _title_sprite, 'fade_overlay': _fade_overlay},
+                use_cache=False,
+            )
+            if rendered is not None:
+                sx, sy, _, _ = rendered.layout.screen_rect
+                surf.blit(rendered.surface, (sx, sy))
+                return surf
+
         self.bg.draw(surf)
         text_surf = image_mods.make_translucent(self.text_surf, self.text_transparency)
         engine.blit_center(surf, text_surf)

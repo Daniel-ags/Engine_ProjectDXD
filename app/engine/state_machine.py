@@ -46,6 +46,7 @@ class StateMachine():
         from app.engine.info_menu import info_menu_state
         from app.engine.overworld import overworld_states
         from app.engine.roam import free_roam_state, free_roam_rationalize
+        from app.engine.ui import custom_state as ui_custom_state
         from app.events import event_state, mock_event_state
         self.all_states = \
             {'title_start': title_screen.TitleStartState,
@@ -173,7 +174,8 @@ class StateMachine():
              'dialog_log': dialog_log.DialogLogState,
              'party_transfer': party_transfer.PartyTransferState,
              'party_transfer_confirm': party_transfer.PartyTransferConfirmState,
-             'credit': credit_state.CreditState
+             'credit': credit_state.CreditState,
+             'custom_ui': ui_custom_state.CustomUIState,
              }
 
         if starting_states:

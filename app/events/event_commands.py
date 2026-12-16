@@ -3261,6 +3261,58 @@ Can choose to animate the sprite in and out.
     keyword_types = ["Nid", "AnimationType", "Speed"]
     _flags = ["no_block", "foreground"]
 
+class ShowUI(EventCommand):
+    nid = 'show_ui'
+    nickname = 'draw_ui'
+    tag = Tags.MISCELLANEOUS
+
+    desc = \
+"""
+Displays a UI Screen defined in the UI Editor as an overlay scoped to this event.
+If *Nid* is omitted, the UI Screen's own nid is used (useful when calling `hide_ui`).
+*Position* optionally overrides the screen's anchored top-left position in pixels.
+*ZLevel* controls draw order among simultaneous `show_ui` overlays.
+The *foreground* flag draws the screen above portraits, dialogs, and transitions.
+The *persistent* flag keeps the HUD active after the event ends and saves it inside game saves.
+"""
+
+    keywords = ['UIScreen']
+    optional_keywords = ['Nid', 'Position', 'ZLevel']
+    keyword_types = ['UIScreen', 'Nid', 'PositionOffset', 'Integer']
+    _flags = ['foreground', 'persistent']
+
+class HideUI(EventCommand):
+    nid = 'hide_ui'
+    nickname = 'remove_ui'
+    tag = Tags.MISCELLANEOUS
+
+    desc = \
+"""
+Removes an active `show_ui` overlay with the given *Nid* (the instance nid, or the UI Screen nid if none was passed).
+Pass *foreground* to remove a foreground overlay, or *persistent* to remove a persistent saved HUD.
+"""
+
+    keywords = ['Nid']
+    keyword_types = ['Nid']
+    _flags = ['foreground', 'persistent']
+
+class OpenUI(EventCommand):
+    nid = 'open_ui'
+    tag = Tags.MISCELLANEOUS
+
+    desc = \
+"""
+Opens an interactive UI Screen in `CustomUIState`, supporting `Button`, `Menu`, `RadialMenu`, `BattlePreview`, and `HelpInspector` (INFO key).
+*Unit* optionally sets the context unit (defaults to the event's unit).
+*Args* optionally passes comma-separated `key=value` local arguments (e.g. `mode=shop,count=3`).
+Pass *transparent* to force drawing underlying states, or *no_block* to continue the event without waiting.
+"""
+
+    keywords = ['UIScreen']
+    optional_keywords = ['Unit', 'Args']
+    keyword_types = ['UIScreen', 'Unit', 'String']
+    _flags = ['transparent', 'no_block']
+
 class Alert(EventCommand):
     nid = 'alert'
     tag = Tags.DIALOGUE_TEXT

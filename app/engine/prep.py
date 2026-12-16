@@ -328,6 +328,57 @@ class PrepMainState(State):
     def draw(self, surf):
         surf = super().draw(surf)
 
+        if DB.ui_screens and DB.ui_screens.find_by_target('prep_main'):
+            from app.data.database.ui_screens import RadialMenuElement
+            from app.engine.ui import DEFAULT_RENDERER, build_prep_context, get_runtime_viewport
+            cur = self.menu.get_current() if getattr(self, 'menu', None) else ''
+            full_names = getattr(self, 'full_names', {}) or {}
+            title_text = 'To Battle' if cur == 'Fight' else full_names.get(cur, cur)
+            ctx = build_prep_context(
+                game,
+                current_option=str(cur),
+                title_text=str(title_text),
+                active_modal=getattr(self, 'active_modal', None),
+            )
+            live_widgets = {}
+            if getattr(self, 'menu', None) is not None:
+                for scr in DB.ui_screens.find_by_target('prep_main'):
+                    for elem in scr.iter_elements():
+                        if isinstance(elem, RadialMenuElement) and elem.nid:
+                            live_widgets[elem.nid] = self.menu
+
+            def _radial_menu(dest, rect, _elem, _ctx):
+                if getattr(self, 'menu', None) is not None:
+                    self.menu.center_pos = (rect[0] + rect[2] // 2, rect[1] + rect[3] // 2)
+                    self.menu._calculate_geometry()
+                    self.menu.draw(dest)
+
+            def _sub_menu(dest, rect, _elem, _ctx):
+                if getattr(self, 'active_modal', None) and getattr(self, 'sub_menu', None) is not None:
+                    if hasattr(self.sub_menu, 'topleft'):
+                        self.sub_menu.topleft = (rect[0], rect[1])
+                    self.sub_menu.draw(dest)
+
+            def _title_card(dest, rect, _elem, _ctx):
+                if getattr(self, 'menu', None) is not None:
+                    tmp = engine.create_surface((max(WINWIDTH, 240), 40), transparent=True)
+                    self._draw_active_title_card(tmp)
+                    dest.blit(tmp, (rect[0], rect[1]))
+
+            rendered = DEFAULT_RENDERER.render_target(
+                'prep_main', ctx,
+                viewport=get_runtime_viewport(game),
+                slot_renderers={'radial_menu': _radial_menu, 'sub_menu': _sub_menu, 'title_card': _title_card},
+                live_widgets=live_widgets,
+                use_cache=False,
+            )
+            if rendered is not None:
+                sx, sy, _, _ = rendered.layout.screen_rect
+                surf.blit(rendered.surface, (sx, sy))
+                if getattr(self, 'active_modal', None) and getattr(self, 'sub_menu', None) is not None and 'sub_menu' not in rendered.slot_rects:
+                    self.sub_menu.draw(surf)
+                return surf
+
         if self.menu:
             self.menu.draw(surf)
 
@@ -493,6 +544,49 @@ class PrepPickUnitsState(State):
     def draw(self, surf):
         if self.bg:
             self.bg.draw(surf)
+        if DB.ui_screens and DB.ui_screens.find_by_target('prep_pick_units'):
+            from app.engine.ui import DEFAULT_RENDERER, build_prep_context, get_runtime_viewport
+            cur_unit = self.menu.get_current() if getattr(self, 'menu', None) else None
+            ctx = build_prep_context(game, unit=cur_unit)
+
+            def _unit_menu(dest, rect, _elem, _ctx):
+                if getattr(self, 'menu', None) is not None:
+                    self.menu.topleft = (rect[0], rect[1])
+                    self.menu.draw(dest)
+
+            def _unit_items(dest, rect, _elem, _ctx):
+                if cur_unit is not None:
+                    menus.draw_unit_items(dest, (rect[0], rect[1]), cur_unit, include_top=True)
+
+            def _pick_card(dest, rect, _elem, _ctx):
+                tmp = engine.create_surface((max(WINWIDTH, 248), 32), transparent=True)
+                self.draw_pick_units_card(tmp)
+                dest.blit(engine.subsurface(tmp, (110, 4, 132, 24)), (rect[0], rect[1]))
+
+            def _fatigue_card(dest, rect, _elem, _ctx):
+                if DB.constants.value('fatigue') and game.game_vars.get('_fatigue') and cur_unit is not None:
+                    tmp = engine.create_surface((max(WINWIDTH, 248), max(WINHEIGHT, 160)), transparent=True)
+                    self.draw_fatigue_card(tmp)
+                    dest.blit(engine.subsurface(tmp, (110, 132, 132, 24)), (rect[0], rect[1]))
+
+            rendered = DEFAULT_RENDERER.render_target(
+                'prep_pick_units', ctx,
+                viewport=get_runtime_viewport(game),
+                slot_renderers={
+                    'unit_menu': _unit_menu,
+                    'unit_items': _unit_items,
+                    'pick_card': _pick_card,
+                    'fatigue_card': _fatigue_card,
+                },
+                use_cache=False,
+            )
+            if rendered is not None:
+                sx, sy, _, _ = rendered.layout.screen_rect
+                surf.blit(rendered.surface, (sx, sy))
+                if getattr(self, 'menu', None) is not None and 'unit_menu' in rendered.slot_rects:
+                    rx, ry, _, _ = rendered.slot_rects['unit_menu']
+                    self.menu.topleft = (sx + rx, sy + ry)
+                return surf
         if self.menu.get_current():
             menus.draw_unit_items(surf, (4, 44), self.menu.get_current(), include_top=True)
 
@@ -981,6 +1075,45 @@ class PrepManageState(State):
     def draw(self, surf):
         if self.bg:
             self.bg.draw(surf)
+        if DB.ui_screens and DB.ui_screens.find_by_target('prep_manage'):
+            from app.engine.ui import DEFAULT_RENDERER, build_prep_context, get_runtime_viewport
+            cur_unit = self.menu.get_current() if getattr(self, 'menu', None) else None
+            ctx = build_prep_context(game, unit=cur_unit)
+
+            def _unit_menu(dest, rect, _elem, _ctx):
+                if getattr(self, 'menu', None) is not None:
+                    self.menu.topleft = (rect[0], rect[1])
+                    self.menu.draw(dest)
+
+            def _unit_items(dest, rect, _elem, _ctx):
+                if cur_unit is not None:
+                    menus.draw_unit_items(dest, (rect[0], rect[1]), cur_unit, include_face=True, shimmer=2)
+
+            def _quick_disp(dest, rect, _elem, _ctx):
+                if getattr(self, 'quick_disp', None) is not None:
+                    dest.blit(self.quick_disp, (rect[0], rect[1]))
+
+            def _funds(dest, _rect, _elem, _ctx):
+                draw_funds(dest)
+
+            rendered = DEFAULT_RENDERER.render_target(
+                'prep_manage', ctx,
+                viewport=get_runtime_viewport(game),
+                slot_renderers={
+                    'unit_menu': _unit_menu,
+                    'unit_items': _unit_items,
+                    'quick_disp': _quick_disp,
+                    'funds': _funds,
+                },
+                use_cache=False,
+            )
+            if rendered is not None:
+                sx, sy, _, _ = rendered.layout.screen_rect
+                surf.blit(rendered.surface, (sx, sy))
+                if getattr(self, 'menu', None) is not None and 'unit_menu' in rendered.slot_rects:
+                    rx, ry, _, _ = rendered.slot_rects['unit_menu']
+                    self.menu.topleft = (sx + rx, sy + ry)
+                return surf
         self.menu.draw(surf)
         menus.draw_unit_items(surf, (6, 72), self.menu.get_current(), include_face=True, shimmer=2)
         surf.blit(self.quick_disp, (WINWIDTH//2 + 10, WINHEIGHT//2 + 9))

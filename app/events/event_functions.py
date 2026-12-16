@@ -3540,6 +3540,77 @@ def remove_overlay_sprite(self: Event, nid, animation=None, speed=1000, flags=No
             self.wait_time = engine.get_time() + anim_dur
             self.state = 'waiting'
 
+def show_ui(self: Event, ui_screen: NID, nid: NID = None, position=None, z_level: int = 0, flags=None):
+    flags = flags or set()
+    screen = DB.ui_screens.get(ui_screen)
+    if not screen:
+        self.logger.error("show_ui: Could not find UI Screen '%s'", ui_screen)
+        return
+    instance_nid = nid or ui_screen
+    pos_override = (int(position[0]), int(position[1])) if position else None
+    z = int(z_level or 0)
+    if 'persistent' in flags:
+        from app.engine.ui.hud import add_persistent_hud
+        unit_nid = getattr(getattr(self, 'unit', None), 'nid', None)
+        local_args = dict(getattr(self, 'local_args', None) or {})
+        add_persistent_hud(
+            self.game, ui_screen, instance_nid=instance_nid,
+            position=pos_override, z_level=z,
+            foreground='foreground' in flags,
+            unit_nid=unit_nid, local_args=local_args,
+        )
+        return
+    target_list = self.foreground_ui_overlays if 'foreground' in flags else self.ui_overlays
+    target_list[:] = [entry for entry in target_list if entry[0] != instance_nid]
+    target_list.append((instance_nid, ui_screen, pos_override, z))
+    target_list.sort(key=lambda entry: entry[3])
+
+def hide_ui(self: Event, nid: NID, flags=None):
+    flags = flags or set()
+    if 'persistent' in flags:
+        from app.engine.ui.hud import remove_persistent_hud
+        remove_persistent_hud(self.game, nid)
+        return
+    target_list = self.foreground_ui_overlays if 'foreground' in flags else self.ui_overlays
+    target_list[:] = [entry for entry in target_list if entry[0] != nid]
+
+def open_ui(self: Event, ui_screen: NID, unit=None, args: str = None, flags=None):
+    flags = flags or set()
+    screen = DB.ui_screens.get(ui_screen)
+    if not screen:
+        self.logger.error("open_ui: Could not find UI Screen '%s'", ui_screen)
+        return
+    resolved_unit = getattr(self, 'unit', None)
+    if unit is not None:
+        if hasattr(unit, 'nid'):
+            resolved_unit = unit
+        elif hasattr(self.game, 'get_unit'):
+            found = self.game.get_unit(unit)
+            if found is not None:
+                resolved_unit = found
+    local_args = dict(getattr(self, 'local_args', None) or {})
+    if args:
+        for chunk in str(args).split(','):
+            part = chunk.strip()
+            if not part:
+                continue
+            if '=' in part:
+                k, v = part.split('=', 1)
+                local_args[k.strip()] = v.strip()
+            else:
+                local_args['arg'] = part
+    self.game.memory['custom_ui'] = {
+        'screen_nid': ui_screen,
+        'unit': resolved_unit,
+        'unit2': getattr(self, 'unit2', None),
+        'position': getattr(self, 'position', None),
+        'local_args': local_args,
+        'transparent': True if 'transparent' in flags else None,
+    }
+    self.game.state.change('custom_ui')
+    if 'no_block' not in flags:
+        self.state = 'paused'
+
 def alert(self: Event, string, item=None, skill=None, icon=None, flags=None):
     if item and item in DB.items:
         custom_item = DB.items.get(item)

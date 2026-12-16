@@ -3,6 +3,7 @@ import logging
 from app.engine.text_evaluator import TextEvaluator
 import datetime
 from app.constants import WINWIDTH, WINHEIGHT
+from app.data.database.database import DB
 
 from app.engine.sprites import SPRITES
 from app.engine.fonts import get_font
@@ -17,6 +18,8 @@ class ObjectiveMenuState(State):
     name = 'objective_menu'
     bg = None
     surfaces = []
+    win_lines = []
+    loss_lines = []
 
     def start(self):
         self.bg = background.create_background('settings_background')
@@ -89,6 +92,8 @@ class ObjectiveMenuState(State):
         loss_lines = [line.replace('{comma}', ',') for line in loss_lines]
         loss_lines = fix_tags(loss_lines)
 
+        self.win_lines = win_lines
+        self.loss_lines = loss_lines
         self.topleft = (4, 60)
         self.menu = menus.Table(None, win_lines+loss_lines, (6, 1), self.topleft)
 
@@ -214,9 +219,55 @@ class ObjectiveMenuState(State):
         if self.menu:
             self.menu.update()
 
+    @staticmethod
+    def _format_playtime() -> str:
+        time = datetime.timedelta(milliseconds=game.playtime)
+        total_seconds = int(time.total_seconds())
+        hours = min(total_seconds // 3600, 99)
+        minutes = str((total_seconds % 3600) // 60).zfill(2)
+        seconds = str(total_seconds % 60).zfill(2)
+        return ':'.join([str(hours), minutes, seconds])
+
     def draw(self, surf):
         if self.bg:
             self.bg.draw(surf)
+
+        unit = self.determine_party_leader()
+        formatted_time = self._format_playtime()
+
+        if DB.ui_screens and DB.ui_screens.find_by_target('objective_menu'):
+            from app.engine.ui import DEFAULT_RENDERER, build_objective_menu_context, get_runtime_viewport
+            ctx = build_objective_menu_context(game, unit, self.win_lines, self.loss_lines, formatted_time)
+
+            def _conditions_table(dest, rect, _elem, _ctx):
+                if self.menu:
+                    self.menu.topleft = (rect[0], rect[1])
+                    self.menu.draw(dest)
+
+            def _leader_map_sprite(dest, rect, _elem, _ctx):
+                if unit:
+                    mapsprite = unit.sprite.create_image('passive')
+                    px = rect[0] + (rect[2] - mapsprite.get_width()) // 2
+                    py = rect[1] + (rect[3] - mapsprite.get_height()) // 2
+                    dest.blit(mapsprite, (px, py))
+
+            def _playtime(dest, rect, _elem, _ctx):
+                get_font('ui_info-blue', 'text-blue').blit(formatted_time, dest, (rect[0], rect[1]))
+
+            rendered = DEFAULT_RENDERER.render_target(
+                'objective_menu', ctx,
+                viewport=get_runtime_viewport(game),
+                slot_renderers={
+                    'conditions_table': _conditions_table,
+                    'leader_map_sprite': _leader_map_sprite,
+                    'playtime': _playtime,
+                },
+                use_cache=False,
+            )
+            if rendered is not None:
+                sx, sy, _, _ = rendered.layout.screen_rect
+                surf.blit(rendered.surface, (sx, sy))
+                return surf
 
         self.menu.draw(surf)
 
@@ -225,24 +276,11 @@ class ObjectiveMenuState(State):
             surf.blit(surface, pos)
 
         # Map Sprite
-        # Determine party leader
-        unit = self.determine_party_leader()
         if unit:
             mapsprite = unit.sprite.create_image('passive')
             surf.blit(mapsprite, (116, 82))
 
         # Playtime
-        time = datetime.timedelta(milliseconds=game.playtime)
-        seconds = int(time.total_seconds())
-        hours = min(seconds//3600, 99)
-        minutes = str((seconds%3600)//60)
-        if len(minutes) < 2:
-            minutes = '0' + minutes
-        seconds = str(seconds%60)
-        if len(seconds) < 2:
-            seconds = '0' + seconds
-
-        formatted_time = ':'.join([str(hours), minutes, seconds])
         get_font('ui_info-blue', 'text-blue').blit_right(formatted_time, surf, (WINWIDTH - 8, 38))
 
         return surf

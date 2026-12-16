@@ -24,6 +24,7 @@ from app.data.resources.tiles import TileSetCatalog, TileMapCatalog
 from app.data.resources.sounds import SFXCatalog, MusicCatalog
 from app.data.resources.combat_palettes import PaletteCatalog
 from app.data.resources.combat_anims import CombatCatalog, CombatEffectCatalog
+from app.data.resources.custom_sprites import CustomSpriteCatalog
 
 import logging
 
@@ -35,9 +36,10 @@ CATEGORY_SUFFIX = '.category'
 class Resources():
     save_data_types = ("icons16", "icons32", "icons80", "portraits", "animations", "panoramas", "fonts",
                        "map_icons", "map_sprites", "combat_palettes", "combat_anims", "combat_effects", "music", "sfx",
-                       "tilesets", "tilemaps")
+                       "tilesets", "tilemaps", "custom_sprites")
+    optional_data_types = ("custom_sprites",)
     save_as_chunks = ("combat_palettes", 'tilemaps')
-    loose_file_types = ["custom_components", "custom_sprites", "system"]
+    loose_file_types = ["custom_components", "system"]
 
     def __init__(self):
         self.main_folder = None
@@ -91,17 +93,13 @@ class Resources():
 
         self.music = MusicCatalog()
         self.sfx = SFXCatalog()
+        self.custom_sprites = CustomSpriteCatalog()
 
     def load(self, proj_dir, version: int, specific=None):
         self.main_folder = os.path.join(proj_dir, 'resources')
 
-        # Load custom sprites for the UI
-        # This should overwrite the regular sprites in the "/sprites" folder
-        sprites.reset()
-        sprites.load_sprites(os.path.join(self.main_folder, 'custom_sprites'))
-
         # Load Custom Platforms
-        if(os.path.exists(os.path.join(self.main_folder, 'custom_sprites/platforms'))):
+        if os.path.exists(os.path.join(self.main_folder, 'custom_sprites', 'platforms')):
             self.platforms.update(self.get_sprites(self.main_folder, 'custom_sprites/platforms'))
 
         if specific:
@@ -117,6 +115,10 @@ class Resources():
             # Also restore the categories if it has any
             if isinstance(getattr(self, data_type), CategorizedCatalog):
                 getattr(self, data_type).categories = Categories.load(resource_data.get(data_type + CATEGORY_SUFFIX, {}))
+
+        # Apply loaded custom sprites (overwriting regular sprites in "/sprites")
+        if 'custom_sprites' in save_data_types:
+            self.custom_sprites.apply_to_sprites(os.path.join(self.main_folder, 'custom_sprites', 'platforms'))
 
         # load custom components
         self.load_components()
@@ -183,6 +185,8 @@ class Resources():
     def save_as_data(self, save_data_types) -> NestedPrimitiveDict:
         to_save = {}
         for data_type in save_data_types:
+            if data_type == 'custom_sprites':
+                continue  # Manifest-free folder of PNGs
             data: ManifestCatalog = getattr(self, data_type)
             to_save[data_type] = data.save()
             # also save the categories if it has any
@@ -271,7 +275,11 @@ class Resources():
                 logging.info("Saving %s..." % data_type)
                 time1 = time.time_ns()/1e6
                 catalog: ManifestCatalog = getattr(self, data_type)
-                catalog.save_resources(data_dir, repoint)
+                if data_type == 'custom_sprites':
+                    src_plat = os.path.join(self.main_folder, 'custom_sprites', 'platforms') if self.main_folder else None
+                    catalog.save_resources(data_dir, repoint, source_platforms_dir=src_plat)
+                else:
+                    catalog.save_resources(data_dir, repoint)
                 time2 = time.time_ns()/1e6 - time1
                 logging.info("Time Taken: %s ms" % time2)
                 if progress:

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import List
 
 def color_convert(image, conversion_dict):
-    image = image.convert()
+    image = engine.convert_surface(image)
     px_array = engine.make_pixel_array(image)
     for old_color, new_color in conversion_dict.items():
         px_array.replace(old_color, new_color)
@@ -247,9 +247,9 @@ def draw_flicker_tint(image: engine.Surface, time: int, tints: List[FlickerTint]
             color = tuple([int(c * diff) for c in color])
 
         if tint.add:
-            image = add_tint(image.convert_alpha(), color)
+            image = add_tint(engine.convert_alpha_surface(image), color)
         else:
-            image = sub_tint(image.convert_alpha(), color)
+            image = sub_tint(engine.convert_alpha_surface(image), color)
 
     return image
 

@@ -112,6 +112,43 @@ class TitleStartState(State):
             game.state.change('transition_to')
 
     def draw(self, surf):
+        if DB.ui_screens and DB.ui_screens.find_by_target('title_start'):
+            from app.engine.ui import DEFAULT_RENDERER, build_title_context, get_runtime_viewport
+            engine.fill(surf, (0, 0, 0))
+            ctx = build_title_context(game, attribution=text_funcs.translate('_attribution'), state_name='title_start')
+
+            def _bg(dest, _rect, _elem, _ctx):
+                if getattr(self, 'bg', None):
+                    self.bg.draw(dest)
+
+            def _particles(dest, _rect, _elem, _ctx):
+                if getattr(self, 'particles', None):
+                    self.particles.update()
+                    self.particles.draw(dest)
+
+            def _logo(dest, rect, _elem, _ctx):
+                if getattr(self, 'logo', None):
+                    self.logo.update()
+                    self.logo.center = (rect[0] + rect[2] // 2, rect[1] + rect[3] // 2)
+                    self.logo.draw(dest)
+
+            def _press_start(dest, rect, _elem, _ctx):
+                if getattr(self, 'press_start', None):
+                    self.press_start.update()
+                    self.press_start.center = (rect[0] + rect[2] // 2, rect[1] + rect[3] // 2)
+                    self.press_start.draw(dest)
+
+            rendered = DEFAULT_RENDERER.render_target(
+                'title_start', ctx,
+                viewport=get_runtime_viewport(game),
+                slot_renderers={'background': _bg, 'particles': _particles, 'logo': _logo, 'press_start': _press_start},
+                use_cache=False,
+            )
+            if rendered is not None:
+                sx, sy, _, _ = rendered.layout.screen_rect
+                surf.blit(rendered.surface, (sx, sy))
+                return surf
+
         if self.bg:
             self.bg.draw(surf)
         if self.particles:
@@ -269,6 +306,41 @@ class TitleMainState(State):
         save.remove_suspend()
 
     def draw(self, surf):
+        if DB.ui_screens and DB.ui_screens.find_by_target('title_main'):
+            from app.engine.ui import DEFAULT_RENDERER, build_title_context, get_runtime_viewport
+            engine.fill(surf, (0, 0, 0))
+            ctx = build_title_context(game, attribution=text_funcs.translate('_attribution'), state_name='title_main')
+
+            def _bg(dest, _rect, _elem, _ctx):
+                if getattr(self, 'bg', None):
+                    self.bg.draw(dest)
+
+            def _particles(dest, _rect, _elem, _ctx):
+                if getattr(self, 'particles', None):
+                    self.particles.update()
+                    self.particles.draw(dest)
+
+            def _main_menu(dest, rect, _elem, _ctx):
+                if getattr(self, 'menu', None):
+                    target_cx = rect[0] + rect[2] // 2
+                    target_cy = rect[1] + rect[3] // 2
+                    slide_dx = self.position_x - WINWIDTH // 2
+                    self.menu.draw(dest, center=(target_cx + slide_dx, target_cy), show_cursor=(self.state == 'normal'))
+
+            rendered = DEFAULT_RENDERER.render_target(
+                'title_main', ctx,
+                viewport=get_runtime_viewport(game),
+                slot_renderers={'background': _bg, 'particles': _particles, 'main_menu': _main_menu},
+                use_cache=False,
+            )
+            if rendered is not None:
+                sx, sy, _, _ = rendered.layout.screen_rect
+                surf.blit(rendered.surface, (sx, sy))
+                if getattr(self, 'background', None) is not None and getattr(self, 'transition', 100) < 100:
+                    bb = image_mods.make_translucent(self.background, self.transition / 100.)
+                    surf.blit(bb, (0, 0))
+                return surf
+
         if self.bg:
             self.bg.draw(surf)
         if self.particles:

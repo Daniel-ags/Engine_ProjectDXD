@@ -42,6 +42,7 @@ KEYWORD_TARGETS: Dict[str, Tuple[Target, ...]] = {
     'Klass': (DType.CLASSES,),
     'KlassList': (DType.CLASSES,),
     'Lore': (DType.LORE,),
+    'UIScreen': (DType.UI_SCREENS,),
     'MapAnim': (RType.ANIMATIONS,),
     'Music': (RType.MUSIC,),
     'OverworldEntity': (DType.PARTIES,),  # A party's overworld entity has the party's nid

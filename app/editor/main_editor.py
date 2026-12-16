@@ -74,6 +74,8 @@ from app.editor.event_editor.event_tab import EventDatabase
 from app.editor.lore_editor.new_lore_tab import NewLoreDatabase
 from app.editor.raw_editor.raw_data_tab import RawDataDatabase
 from app.editor.credit_editor.new_credit_tab import NewCreditDatabase
+from app.editor.ui_editor.sprite_manager import UISpriteManagerDialog
+from app.editor.ui_editor.ui_tab import UIScreenDatabase
 
 # Resources
 from app.editor.icon_editor import icon_tab
@@ -297,6 +299,7 @@ class MainEditor(QMainWindow):
         self.test_load_act.setIcon(QIcon(f'{icon_folder}/play.png'))
         self.test_full_act.setIcon(QIcon(f'{icon_folder}/play_all.png'))
         self.modify_events_act.setIcon(QIcon(f'{icon_folder}/event.png'))
+        self.modify_ui_act.setIcon(QIcon(f'{icon_folder}/foreground.png'))
 
         self.database_button.setIcon(QIcon(f'{icon_folder}/database.png'))
         self.resource_button.setIcon(QIcon(f'{icon_folder}/resource.png'))
@@ -384,7 +387,8 @@ class MainEditor(QMainWindow):
                             _("Lore"): windows(NewLoreDatabase.edit),
                             _("Raw Data"): windows(RawDataDatabase.edit),
                             _("Translations"): self.edit_translations,
-                            _("Credit"): windows(NewCreditDatabase.edit)
+                            _("Credit"): windows(NewCreditDatabase.edit),
+                            _("UI Screens"): windows(UIScreenDatabase.edit)
                             }
         self.database_actions = {}
         for name, func in database_actions.items():
@@ -399,7 +403,8 @@ class MainEditor(QMainWindow):
                             "Combat Animations": windows(new_combat_animation_tab.get_full_editor),
                             "Tilemaps": windows(tile_tab.get_full_editor),
                             "Sounds": windows(sound_tab.get_full_editor),
-                            "Fonts": windows(FontDatabase.edit)
+                            "Fonts": windows(FontDatabase.edit),
+                            "UI Sprites": windows(lambda parent: UISpriteManagerDialog(parent=parent))
                             }
         self.resource_actions = {}
         for name, func in resource_actions.items():
@@ -408,6 +413,8 @@ class MainEditor(QMainWindow):
 
         self.modify_events_act = QAction(
             "Edit Events", self, triggered=functools.partial(windows(EventDatabase.edit), self))
+        self.modify_ui_act = QAction(
+            "Edit UI", self, triggered=functools.partial(windows(UIScreenDatabase.edit), self))
 
     def finish_editing(self):
         """Ends the edit in the focused field of this window or an editor window beside
@@ -545,6 +552,7 @@ class MainEditor(QMainWindow):
         self.toolbar.addAction(self.database_button_action)
         self.toolbar.addAction(self.resource_button_action)
         self.toolbar.addAction(self.modify_events_act)
+        self.toolbar.addAction(self.modify_ui_act)
         self.toolbar.addAction(self.test_button_action)
         # let current editor to further customize toolbar
         try:

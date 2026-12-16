@@ -515,11 +515,144 @@ class PromotionChoiceState(State):
         # Atualiza a animação de combate encapsulada
         self.preview_combat.update()
 
+    def _draw_confirm_dialog(self, surf, box_x: int, box_y: int):
+        # Desconta o envelope transparente (-2, -4) da moldura ornate
+        surf.blit(self.confirm_bg, (box_x - 2, box_y - 4))
+        prompt_x = box_x + (self.confirm_box_w - self.confirm_prompt_w) // 2
+        render_text(surf, [PROMO_FONT], [self.confirm_prompt], [None], (prompt_x, box_y + 8))
+
+        center_x = box_x + self.confirm_box_w // 2
+        yes_color = 'yellow' if self.confirm_idx == 0 else None
+        no_color = 'yellow' if self.confirm_idx == 1 else None
+
+        yes_w = get_font(PROMO_FONT, 'text').width("Yes")
+        gap = 10
+        yes_x = center_x - gap - yes_w
+        no_x = center_x + gap
+
+        render_text(surf, [PROMO_FONT], ["Yes"], [yes_color], (yes_x, box_y + 26))
+        render_text(surf, [PROMO_FONT], ["No"], [no_color], (no_x, box_y + 26))
+
+        cursor_x = (yes_x - 6) if self.confirm_idx == 0 else (no_x - 6)
+        self.confirm_cursor.draw(surf, cursor_x, box_y + 26)
+
     def draw(self, surf):
         if not self.started:
             return surf
 
-        self.bg.draw(surf)
+        if self.bg:
+            self.bg.draw(surf)
+
+        if DB.ui_screens and DB.ui_screens.find_by_target('promotion_choice'):
+            from app.data.database.ui_screens import BattlePreviewElement
+            from app.engine.ui import DEFAULT_RENDERER, build_promotion_context, get_runtime_viewport
+            current_idx = self.menu.get_current_index() if getattr(self, 'menu', None) else 0
+            klass_options = getattr(self, 'class_options', []) or []
+            klass = DB.classes.get(klass_options[current_idx]) if current_idx < len(klass_options) else None
+            ctx = build_promotion_context(
+                game, getattr(self, 'unit', None), klass,
+                in_details=bool(getattr(self, 'in_details', False)),
+                stat_view_mode=getattr(self, 'stat_view_mode', 'bases'),
+                confirming=bool(getattr(self, 'confirming', False)),
+                confirm_prompt=getattr(self, 'confirm_prompt', ''),
+                can_go_back=bool(getattr(self, 'can_go_back', False)),
+            )
+            live_widgets = {}
+            preview_obj = getattr(self, 'preview_combat', None)
+            if preview_obj is not None:
+                for scr in DB.ui_screens.find_by_target('promotion_choice'):
+                    for elem in scr.iter_elements():
+                        if isinstance(elem, BattlePreviewElement) and elem.nid:
+                            live_widgets[elem.nid] = preview_obj
+
+            def _platforms(dest, rect, _elem, _ctx):
+                lp = getattr(self, 'left_platform', None)
+                rp = getattr(self, 'right_platform', None)
+                if lp is not None and rp is not None:
+                    py = rect[1] + max(0, rect[3] - rp.get_height())
+                    rx = rect[0] + rect[2] - rp.get_width()
+                    dest.blit(lp, (rx - lp.get_width(), py))
+                    dest.blit(rp, (rx, py))
+
+            def _battle_preview(dest, rect, _elem, _ctx):
+                if preview_obj is not None:
+                    preview_obj.draw(dest, (rect[0], rect[1]))
+
+            def _header(dest, rect, _elem, _ctx):
+                if getattr(self, 'header_surf', None) is not None:
+                    dest.blit(self.header_surf, (rect[0], rect[1]))
+
+            def _class_menu(dest, rect, _elem, _ctx):
+                if getattr(self, 'menu', None) is not None:
+                    self.menu.topleft = (rect[0], rect[1])
+                    self.menu.draw(dest)
+
+            def _description(dest, rect, _elem, _ctx):
+                dest.blit(SPRITES.get('promotion_description'), (rect[0], rect[1]))
+                if getattr(self, 'current_desc', None) is not None:
+                    if hasattr(self.current_desc, 'topleft'):
+                        self.current_desc.topleft = (rect[0] + 6, rect[1] + 6)
+                    self.current_desc.draw(dest)
+
+            def _name_card(dest, rect, _elem, _ctx):
+                cards = getattr(self, 'name_cards', None)
+                if cards and current_idx < len(cards):
+                    card_surf, card_w, _ = cards[current_idx]
+                    dest.blit(card_surf, (rect[0] + (rect[2] - card_w) // 2 - 2, rect[1] - 4))
+
+            def _skill_card(dest, rect, _elem, _ctx):
+                cards = getattr(self, 'skill_cards', None)
+                if cards and current_idx < len(cards):
+                    card_surf, _, _ = cards[current_idx]
+                    dest.blit(card_surf, (rect[0] - 2, rect[1] - 4))
+
+            def _stat_bonuses(dest, rect, _elem, _ctx):
+                if klass is not None:
+                    tmp = engine.create_surface((max(WINWIDTH, 240), max(WINHEIGHT, 160)), transparent=True)
+                    self._draw_stat_bonuses(tmp, klass)
+                    cw = min(228, tmp.get_width() - 6)
+                    ch = min(44, tmp.get_height() - 112)
+                    dest.blit(engine.subsurface(tmp, (6, 112, cw, ch)), (rect[0], rect[1]))
+
+            def _inspector(dest, _rect, _elem, _ctx):
+                if getattr(self, 'inspector', None) is not None:
+                    self.inspector.draw(dest)
+
+            def _confirm(dest, rect, _elem, _ctx):
+                if getattr(self, 'confirming', False) and getattr(self, 'confirm_bg', None) is not None:
+                    bx = rect[0] + (rect[2] - self.confirm_box_w) // 2
+                    by = rect[1] + (rect[3] - self.confirm_box_h) // 2
+                    self._draw_confirm_dialog(dest, bx, by)
+
+            rendered = DEFAULT_RENDERER.render_target(
+                'promotion_choice', ctx,
+                viewport=get_runtime_viewport(game),
+                slot_renderers={
+                    'platforms': _platforms,
+                    'battle_preview': _battle_preview,
+                    'header': _header,
+                    'class_menu': _class_menu,
+                    'description': _description,
+                    'name_card': _name_card,
+                    'skill_card': _skill_card,
+                    'stat_bonuses': _stat_bonuses,
+                    'inspector': _inspector,
+                    'confirm_dialog': _confirm,
+                },
+                live_widgets=live_widgets,
+                use_cache=False,
+            )
+            if rendered is not None:
+                sx, sy, _, _ = rendered.layout.screen_rect
+                surf.blit(rendered.surface, (sx, sy))
+                if getattr(self, 'menu', None) is not None and 'class_menu' in rendered.slot_rects:
+                    rx, ry, _, _ = rendered.slot_rects['class_menu']
+                    self.menu.topleft = (sx + rx, sy + ry)
+                if getattr(self, 'inspector', None) is not None and 'inspector' not in rendered.slot_rects:
+                    self.inspector.draw(surf)
+                if getattr(self, 'confirming', False) and getattr(self, 'confirm_bg', None) is not None and 'confirm_dialog' not in rendered.slot_rects:
+                    self._draw_confirm_dialog(surf, (surf.get_width() - self.confirm_box_w) // 2, (surf.get_height() - self.confirm_box_h) // 2)
+                return surf
 
         # ---------------------------------------------------------------------
         # Plataforma Dupla Melee Estática
@@ -582,28 +715,7 @@ class PromotionChoiceState(State):
             if self.confirming and self.confirm_bg:
                 box_x = (WINWIDTH - self.confirm_box_w) // 2
                 box_y = (WINHEIGHT - self.confirm_box_h) // 2
-                # Desconta o envelope transparente (-2, -4) da moldura ornate
-                surf.blit(self.confirm_bg, (box_x - 2, box_y - 4))
-
-                prompt_x = box_x + (self.confirm_box_w - self.confirm_prompt_w) // 2
-                render_text(surf, [PROMO_FONT], [self.confirm_prompt], [None], (prompt_x, box_y + 8))
-
-                center_x = box_x + self.confirm_box_w // 2
-                yes_color = 'yellow' if self.confirm_idx == 0 else None
-                no_color = 'yellow' if self.confirm_idx == 1 else None
-
-                # Opções Yes e No perfeitamente simétricas em relação à linha central
-                yes_w = get_font(PROMO_FONT, 'text').width("Yes")
-                gap = 10
-                yes_x = center_x - gap - yes_w
-                no_x = center_x + gap
-
-                render_text(surf, [PROMO_FONT], ["Yes"], [yes_color], (yes_x, box_y + 26))
-                render_text(surf, [PROMO_FONT], ["No"], [no_color], (no_x, box_y + 26))
-
-                # Cursor aproximado a 6px do início do texto (mesmo offset dos ícones)
-                cursor_x = (yes_x - 6) if self.confirm_idx == 0 else (no_x - 6)
-                self.confirm_cursor.draw(surf, cursor_x, box_y + 26)
+                self._draw_confirm_dialog(surf, box_x, box_y)
 
         return surf
 

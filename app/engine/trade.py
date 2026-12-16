@@ -151,9 +151,69 @@ class TradeState(MapState):
         super().update()
         self.menu.update()
 
+    def _draw_custom_trade(self, surf) -> bool:
+        from app.data.database.database import DB
+        if not (DB.ui_screens and DB.ui_screens.find_by_target('trade')):
+            return False
+        from app.engine import engine, icons
+        from app.engine.ui import DEFAULT_RENDERER, build_trade_context, get_runtime_viewport
+        active_side = self.menu.selecting_hand[0] if getattr(self, 'menu', None) else 0
+        ctx = build_trade_context(game, self.initiator, self.partner, active_side=active_side)
+
+        def _trade_menu(dest, _rect, _elem, _ctx):
+            if getattr(self, 'menu', None) is not None:
+                self.menu.draw(dest)
+
+        def _owner_menu(dest, rect, _elem, _ctx):
+            if getattr(self, 'menu', None) is not None:
+                self.menu.menu1.topleft = (rect[0], rect[1])
+                self.menu.menu1.draw(dest)
+
+        def _partner_menu(dest, rect, _elem, _ctx):
+            if getattr(self, 'menu', None) is not None:
+                self.menu.menu2.topleft = (rect[0], rect[1])
+                self.menu.menu2.draw(dest)
+
+        def _owner_portrait(dest, rect, _elem, _ctx):
+            p = icons.get_portrait_with_size(self.initiator, max(1, rect[2]), max(1, rect[3]))
+            if p:
+                p = engine.flip_horiz(p)
+                dest.blit(p, (rect[0] + (rect[2] - p.get_width()) // 2, rect[1] + rect[3] - p.get_height()))
+
+        def _partner_portrait(dest, rect, _elem, _ctx):
+            p = icons.get_portrait_with_size(self.partner, max(1, rect[2]), max(1, rect[3]))
+            if p:
+                dest.blit(p, (rect[0] + (rect[2] - p.get_width()) // 2, rect[1] + rect[3] - p.get_height()))
+
+        rendered = DEFAULT_RENDERER.render_target(
+            'trade', ctx,
+            viewport=get_runtime_viewport(game),
+            slot_renderers={
+                'trade_menu': _trade_menu,
+                'owner_menu': _owner_menu,
+                'partner_menu': _partner_menu,
+                'owner_portrait': _owner_portrait,
+                'partner_portrait': _partner_portrait,
+            },
+            use_cache=False,
+        )
+        if rendered is None:
+            return False
+        sx, sy, _, _ = rendered.layout.screen_rect
+        surf.blit(rendered.surface, (sx, sy))
+        if getattr(self, 'menu', None) is not None:
+            if 'owner_menu' in rendered.slot_rects:
+                rx, ry, _, _ = rendered.slot_rects['owner_menu']
+                self.menu.menu1.topleft = (sx + rx, sy + ry)
+            if 'partner_menu' in rendered.slot_rects:
+                rx, ry, _, _ = rendered.slot_rects['partner_menu']
+                self.menu.menu2.topleft = (sx + rx, sy + ry)
+        return True
+
     def draw(self, surf):
         surf = super().draw(surf)
-        self.menu.draw(surf)
+        if not self._draw_custom_trade(surf):
+            self.menu.draw(surf)
         return surf
 
 class CombatTradeState(TradeState):
@@ -188,5 +248,6 @@ class PrepTradeState(TradeState):
     def draw(self, surf):
         if self.bg:
             self.bg.draw(surf)
-        self.menu.draw(surf)
+        if not self._draw_custom_trade(surf):
+            self.menu.draw(surf)
         return surf

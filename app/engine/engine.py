@@ -47,6 +47,7 @@ def set_title(text):
     pygame.display.set_caption(text)
 
 def build_display(size):
+    reset_cached_surfaces()
     if sys.platform == 'emscripten':
         # The page scales the display to the window. Resizable, SDL would keep
         # resizing it to the size the page shows it at
@@ -67,7 +68,27 @@ def get_screen_size():
     return pygame.display.get_surface().get_size()
 
 def has_display() -> bool:
-    return pygame.display.get_surface() is not None
+    return pygame.display.get_init() and pygame.display.get_surface() is not None
+
+def convert_surface(surf: pygame.Surface) -> pygame.Surface:
+    """Return an independent opaque copy converted to the display format when a display exists."""
+    if has_display():
+        return surf.convert()
+    if surf.get_bitsize() in (24, 32) and not (surf.get_flags() & pygame.SRCALPHA):
+        return surf.copy()
+    out = pygame.Surface(surf.get_size(), 0, 24)
+    out.blit(surf, (0, 0))
+    return out
+
+def convert_alpha_surface(surf: pygame.Surface) -> pygame.Surface:
+    """Return an independent per-pixel-alpha copy converted to the display format when a display exists."""
+    if has_display():
+        return surf.convert_alpha()
+    if surf.get_flags() & pygame.SRCALPHA:
+        return surf.copy()
+    out = pygame.Surface(surf.get_size(), pygame.SRCALPHA, 32)
+    out.blit(surf, (0, 0))
+    return out
 
 def convert_for_display(surf: pygame.Surface) -> pygame.Surface:
     """
@@ -119,6 +140,7 @@ def update_display():
 
 def remove_display():
     pygame.display.quit()
+    reset_cached_surfaces()
 
 def terminate(crash=False):
     on_end(crash)
@@ -127,6 +149,7 @@ def terminate(crash=False):
     if pygame.mixer.get_init():
         pygame.mixer.music.stop()
         pygame.mixer.quit()
+    reset_cached_surfaces()
     pygame.quit()
     if constants['standalone']:
         sys.exit()
@@ -209,10 +232,12 @@ def blit_center(dest, source, pos=(WINWIDTH//2, WINHEIGHT//2), mask=None, blend=
 def create_surface(size, transparent=False) -> pygame.Surface:
     if transparent:
         surf = pygame.Surface(size, pygame.SRCALPHA, 32)
-        surf = surf.convert_alpha()
+        if has_display():
+            surf = surf.convert_alpha()
     else:
         surf = pygame.Surface(size)
-        surf = surf.convert()
+        if has_display():
+            surf = surf.convert()
     return surf
 
 def create_simple_surface(size) -> pygame.Surface:
@@ -225,6 +250,14 @@ def save_surface(surf, fn):
     pygame.image.save(surf, fn)
 
 _empty_surf: Surface = None
+display_generation: int = 0
+
+def reset_cached_surfaces() -> None:
+    """Invalidate cached display-bound surfaces whenever the display is created or destroyed."""
+    global _empty_surf, display_generation
+    _empty_surf = None
+    display_generation += 1
+
 def empty_surf() -> Surface:
     global _empty_surf
     if not _empty_surf:
@@ -270,9 +303,9 @@ def blit_layer_view(dest: Surface, layer: Surface, content: pygame.Rect, view: T
 def image_load(fn, convert=False, convert_alpha=False):
     image = pygame.image.load(fn)
     if convert:
-        image = image.convert()
+        image = convert_surface(image)
     elif convert_alpha:
-        image = image.convert_alpha()
+        image = convert_alpha_surface(image)
     return image
 
 def surf_to_raw(surf: pygame.Surface, format: str) -> str:

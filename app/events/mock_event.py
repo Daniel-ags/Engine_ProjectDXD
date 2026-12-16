@@ -39,7 +39,7 @@ class MockEvent(Event):
                  "expression", "speak_style", "speak", "unhold",
                  "transition", "change_background", "table",
                  "remove_table", "draw_overlay_sprite", "narrate",
-                 "remove_overlay_sprite", "location_card", "credits",
+                 "remove_overlay_sprite", "show_ui", "hide_ui", "open_ui", "location_card", "credits",
                  "ending", "paired_ending", "pop_dialog", "unpause", 
                  "screen_shake", "toggle_narration_mode"}
 

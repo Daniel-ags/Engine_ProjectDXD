@@ -93,6 +93,9 @@ class Event():
         self.overlay_ui.name = self.nid
         self.foreground_overlay_ui = uif.UIComponent.create_base_component()
         self.foreground_overlay_ui.name = self.nid
+        # Event-scoped UI Editor overlays: list of (instance_nid, screen_nid, pos_override, z_level)
+        self.ui_overlays: List[Tuple[NID, NID, Optional[Tuple[int, int]], int]] = []
+        self.foreground_ui_overlays: List[Tuple[NID, NID, Optional[Tuple[int, int]], int]] = []
 
         self.prev_state = None
         self.state = 'processing'
@@ -298,6 +301,8 @@ class Event():
         if self.overlay_ui.children:
             ui_surf = self.overlay_ui.to_surf()
             surf.blit(ui_surf, (0, 0))
+        if self.ui_overlays:
+            self._draw_ui_overlays(surf, self.ui_overlays)
 
         sorted_portraits = sorted(self.portraits.values(), key=lambda x: x.priority)
         for portrait in sorted_portraits:
@@ -336,8 +341,31 @@ class Event():
         if self.foreground_overlay_ui.children:
             ui_surf = self.foreground_overlay_ui.to_surf()
             surf.blit(ui_surf, (0, 0))
+        if self.foreground_ui_overlays:
+            self._draw_ui_overlays(surf, self.foreground_ui_overlays)
 
         return surf
+
+    def _draw_ui_overlays(self, surf, overlays: List[Tuple[NID, NID, Optional[Tuple[int, int]], int]]) -> None:
+        from app.engine.ui import DEFAULT_RENDERER, UIContext, get_runtime_viewport
+        viewport = get_runtime_viewport(self.game)
+        ctx = UIContext(
+            game=self.game,
+            unit=self.unit,
+            unit2=self.unit2,
+            position=self.position,
+            local_args=dict(self.local_args) if self.local_args else {},
+        )
+        for _, screen_nid, pos_override, _ in overlays:
+            screen = DB.ui_screens.get(screen_nid)
+            if not screen or not screen.enabled:
+                continue
+            cond_ok, _ = ctx.eval_condition(screen.condition)
+            if not cond_ok:
+                continue
+            rendered = DEFAULT_RENDERER.render_screen(screen, ctx, viewport=viewport)
+            dest_pos = pos_override if pos_override is not None else rendered.layout.screen_rect[:2]
+            surf.blit(rendered.surface, dest_pos)
 
     def end(self):
         if self.endless_rumble:

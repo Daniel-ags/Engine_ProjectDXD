@@ -17,6 +17,9 @@ class Loader0(LoaderBase):
         as_dict = {}
         for key in resources.Resources.save_data_types:
             if not (resource_dir / key).exists():
+                if key in getattr(resources.Resources, 'optional_data_types', ()):
+                    as_dict[key] = []
+                    continue
                 raise FileNotFoundError(
                     f"Resource directory {resource_dir / key} does not exist!\n"
                     f"Please do the following steps:\n\n"
@@ -25,7 +28,9 @@ class Loader0(LoaderBase):
                     f"3. Navigate to `your_project.ltproj/resources folder`.\n"
                     f"4. Paste the missing folder."
                 )
-            if key == 'combat_palettes': # special case
+            if key == 'custom_sprites':
+                as_dict[key] = []  # Manifest-free folder of PNGs scanned by CustomSpriteCatalog.load
+            elif key == 'combat_palettes': # special case
                 as_dict[key] = _json_load(resource_dir / key, 'palette_data')
                 if Path(resource_dir / key, key + resources.CATEGORY_SUFFIX + '.json').exists():
                     as_dict[key + resources.CATEGORY_SUFFIX] = _json_load(resource_dir / key, key + resources.CATEGORY_SUFFIX)

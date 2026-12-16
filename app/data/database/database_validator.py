@@ -73,6 +73,7 @@ class DatabaseValidatorEngine():
             RType.TILEMAPS: _nid_in_data(resources.tilemaps),
             RType.MUSIC: _nid_in_data(resources.music),
             RType.SFX: _nid_in_data(resources.sfx),
+            RType.FONTS: _nid_in_data(resources.fonts),
 
             DType.CONSTANTS: _nid_in_data(db.constants),
             DType.TEAMS: _nid_in_data(db.teams),
@@ -104,6 +105,7 @@ class DatabaseValidatorEngine():
             DType.LORE: _nid_in_data(db.lore),
             DType.RAW_DATA: _nid_in_data(db.raw_data),
             DType.CREDIT: _nid_in_data(db.credit),
+            DType.UI_SCREENS: _nid_in_data(db.ui_screens),
         }
 
         # native types, don't really need to check these

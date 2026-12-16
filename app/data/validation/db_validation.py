@@ -14,6 +14,13 @@ from app.data.database.item_components import ItemTags
 from app.data.database.level_units import GenericUnit, UniqueUnit
 from app.data.database.levels import OBJECTIVE_KEYS, LevelPrefab
 from app.data.database.skill_components import SkillTags
+from app.data.database.ui_screens import (
+    BarElement,
+    ButtonElement,
+    MenuElement,
+    PanelElement,
+    SpriteElement,
+)
 from app.data.resources.resource_types import ResourceType
 from app.data.resources.resources import Resources
 from app.data.resources.tiles import TileMapPrefab
@@ -219,6 +226,48 @@ class DBChecker():
                     "No turn banner sprite '%s' in custom_sprites, so its phase starts with the 'other' team's banner" % banner))
         return res
 
+    def validate_ui_screens(self) -> ValidationResult:
+        """Warn when a UI screen references a sprite name missing from sprites/ and custom_sprites/."""
+        res = ValidationResult()
+        if not self.db.ui_screens:
+            return res
+        custom_dir = os.path.join(self.resources.main_folder, 'custom_sprites') if self.resources.main_folder else ''
+        names = sprites.sprite_names(custom_dir) if custom_dir else set(sprites.sprite_files('sprites/'))
+        custom_cat = getattr(self.resources, 'custom_sprites', None)
+        if custom_cat is not None:
+            names |= set(custom_cat.keys())
+        for screen in self.db.ui_screens:
+            if screen.page_logo and screen.page_logo not in names:
+                res.warnings.append(
+                    ltdb.Error(DType.UI_SCREENS, screen.nid).to_warn()
+                    .field('page_logo')
+                    .msg("Sprite '%s' not found in sprites/ or custom_sprites/" % screen.page_logo)
+                )
+            for elem in screen.iter_elements():
+                checks: List[Tuple[str, Optional[str]]] = []
+                if isinstance(elem, PanelElement):
+                    checks.append(('sprite', elem.sprite))
+                    checks.append(('shimmer', elem.shimmer))
+                elif isinstance(elem, SpriteElement) and elem.source == 'sprite':
+                    checks.append(('sprite', elem.sprite))
+                elif isinstance(elem, BarElement):
+                    checks.append(('bg_sprite', elem.bg_sprite))
+                    checks.append(('fill_sprite', elem.fill_sprite))
+                elif isinstance(elem, ButtonElement):
+                    checks.append(('bg_sprite', elem.bg_sprite))
+                    checks.append(('focus_sprite', elem.focus_sprite))
+                elif isinstance(elem, MenuElement):
+                    checks.append(('bg_sprite', elem.bg_sprite))
+                for field_name, sprite_nid in checks:
+                    if sprite_nid and sprite_nid not in names:
+                        res.warnings.append(
+                            ltdb.Error(DType.UI_SCREENS, screen.nid).to_warn()
+                            .prop('Element', elem.nid or elem.element_type)
+                            .field(field_name)
+                            .msg("Sprite '%s' not found in sprites/ or custom_sprites/" % sprite_nid)
+                        )
+        return res
+
     def validate_equations(self) -> ValidationResult:
         stat_nids = [stat.nid for stat in self.db.stats]
         equation_nids = [equation.nid for equation in self.db.equations if equation.expression]
@@ -333,6 +382,7 @@ class DBChecker():
         all_warnings += self.validate_levels().warnings
         all_warnings += self.validate_units().warnings
         all_warnings += self.validate_teams().warnings
+        all_warnings += self.validate_ui_screens().warnings
         all_warnings += self.validate_references().warnings
         all_warnings += self.validate_resource_references().warnings
         return all_warnings

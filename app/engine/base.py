@@ -222,6 +222,29 @@ class BaseMainState(State):
             surf = super().draw(surf)
             if self.bg:
                 self.bg.draw(surf)
+        if DB.ui_screens and DB.ui_screens.find_by_target('base_main'):
+            from app.engine.ui import DEFAULT_RENDERER, build_base_main_context, get_runtime_viewport
+            cur_opt = str(self.menu.get_current() or '') if getattr(self, 'menu', None) else ''
+            ctx = build_base_main_context(game, current_option=cur_opt, is_from_overworld=bool(getattr(self, 'is_from_overworld', False)))
+
+            def _base_menu(dest, rect, _elem, _ctx):
+                if getattr(self, 'menu', None) is not None:
+                    self.menu.topleft = (rect[0], rect[1])
+                    self.menu.draw(dest)
+
+            rendered = DEFAULT_RENDERER.render_target(
+                'base_main', ctx,
+                viewport=get_runtime_viewport(game),
+                slot_renderers={'base_menu': _base_menu},
+                use_cache=False,
+            )
+            if rendered is not None:
+                sx, sy, _, _ = rendered.layout.screen_rect
+                surf.blit(rendered.surface, (sx, sy))
+                if getattr(self, 'menu', None) is not None and 'base_menu' in rendered.slot_rects:
+                    rx, ry, _, _ = rendered.slot_rects['base_menu']
+                    self.menu.topleft = (sx + rx, sy + ry)
+                return surf
         if self.menu:
             self.menu.draw(surf)
         return surf
@@ -695,6 +718,67 @@ class BaseSkillsManageState(State):
     def draw(self, surf):
         if self.bg:
             self.bg.draw(surf)
+
+        if DB.ui_screens and DB.ui_screens.find_by_target('base_skills_manage'):
+            from app.engine.ui import DEFAULT_RENDERER, build_base_skills_context, get_runtime_viewport
+            max_s = max(1, int(getattr(self.unit, 'max_skills', 12) or 12))
+            if self.current_pane == 'personal' and getattr(self, 'personal_skills', None):
+                cur_idx = self.personal_menu.get_current_index()
+                a_label = 'Unequip' if self._is_personal_idx_equipped(cur_idx) else 'Equip'
+            else:
+                a_label = getattr(self, 'EMPTY_PLACEHOLDER', '---')
+            ctx = build_base_skills_context(
+                game, self.unit,
+                equipped_count=len(getattr(self, 'equipped_skills', [])),
+                max_skills=max_s,
+                current_pane=getattr(self, 'current_pane', 'personal'),
+                action_label=a_label,
+            )
+
+            def _personal_menu(dest, rect, _elem, _ctx):
+                if getattr(self, 'personal_menu', None) is not None:
+                    self.personal_menu.topleft = (rect[0], rect[1])
+                    self.personal_menu.draw(dest)
+
+            def _class_menu(dest, rect, _elem, _ctx):
+                if getattr(self, 'class_menu', None) is not None:
+                    self.class_menu.topleft = (rect[0], rect[1])
+                    self.class_menu.draw(dest)
+
+            def _footer(dest, rect, _elem, _ctx):
+                tmp = engine.create_surface((max(WINWIDTH, 240), max(WINHEIGHT, 160)), transparent=True)
+                self._draw_footer_commands(tmp)
+                fx, fy, fw, fh = self.LEFT_PANEL_X, self.FOOTER_PANEL_Y, self.FULL_PANEL_W, self.FOOTER_PANEL_H
+                cw = min(fw, max(1, tmp.get_width() - fx))
+                ch = min(fh, max(1, tmp.get_height() - fy))
+                dest.blit(engine.subsurface(tmp, (fx, fy, cw, ch)), (rect[0], rect[1]))
+
+            def _help(dest, _rect, _elem, _ctx):
+                if getattr(self, 'help_dialog', None) is not None:
+                    self.help_dialog.draw(dest, self.help_pos)
+
+            rendered = DEFAULT_RENDERER.render_target(
+                'base_skills_manage', ctx,
+                viewport=get_runtime_viewport(game),
+                slot_renderers={
+                    'personal_menu': _personal_menu,
+                    'class_menu': _class_menu,
+                    'footer': _footer,
+                    'help_dialog': _help,
+                },
+                use_cache=False,
+            )
+            if rendered is not None:
+                sx, sy, _, _ = rendered.layout.screen_rect
+                surf.blit(rendered.surface, (sx, sy))
+                for m_attr, s_name in (('personal_menu', 'personal_menu'), ('class_menu', 'class_menu')):
+                    m_obj = getattr(self, m_attr, None)
+                    if m_obj is not None and s_name in rendered.slot_rects:
+                        rx, ry, _, _ = rendered.slot_rects[s_name]
+                        m_obj.topleft = (sx + rx, sy + ry)
+                if getattr(self, 'help_dialog', None) is not None and 'help_dialog' not in rendered.slot_rects:
+                    self.help_dialog.draw(surf, self.help_pos)
+                return surf
 
         # 1. Cabeçalho Superior
         top_surf = base_surf.create_base_surf(self.FULL_PANEL_W, self.HEADER_H, self.MENU_BG_STYLE)

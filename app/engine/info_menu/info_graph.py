@@ -104,7 +104,7 @@ class InfoGraph():
 
     def set_transition_in(self):
         # only display help if registry has help
-        if self.registry:
+        if self.registry and self.registry.get(self.current_state):
             last_info_menu_bbs = [bb for bb in self.registry[self.current_state] if bb.aabb == self.last_bb_aabb]
             if self.last_bb and self.last_bb.state == self.current_state:
                 # restore last bb selected before transition out

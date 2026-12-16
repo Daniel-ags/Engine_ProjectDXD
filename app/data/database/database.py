@@ -12,7 +12,7 @@ from app.data.database import (ai, constants, difficulty_modes, equations,
                                factions, items, klass, levels, lore, mcost,
                                minimap, overworld, parties, credit,
                                raw_data, skills, stats, supports, tags, teams,
-                               terrain, translations, units, varslot, weapons)
+                               terrain, translations, ui_screens, units, varslot, weapons)
 from app.data.serialization import disk_loader
 from app.events import event_prefab
 from app.utilities.data_order import parse_order_keys_file
@@ -26,12 +26,13 @@ class Database(object):
                        "weapons", "teams", "factions", "items", "skills", "tags", "game_var_slots",
                        "classes", "support_constants", "support_ranks", "affinities", "units",
                        "support_pairs", "ai", "parties", "difficulty_modes", "credit",
-                       "translations", "lore", "levels", "events", "overworlds", "raw_data")
-    save_as_chunks = ("events", 'items', 'skills', 'units', 'classes', 'levels', "credit")
+                       "translations", "lore", "levels", "events", "overworlds", "raw_data",
+                       "ui_screens")
+    save_as_chunks = ("events", 'items', 'skills', 'units', 'classes', 'levels', "credit", "ui_screens")
     # Data types that were added to the format after the fact. Projects created before
     # then simply don't have the file on disk, so rather than refusing to load them,
     # we fall back to an empty catalog and write it out on the next save.
-    optional_data_types = ("credit",)
+    optional_data_types = ("credit", "ui_screens")
 
     def __init__(self):
         self.current_proj_dir = None
@@ -75,6 +76,7 @@ class Database(object):
         self.raw_data = raw_data.RawDataCatalog()
 
         self.credit = credit.CreditCatalog()
+        self.ui_screens = ui_screens.UIScreenCatalog()
 
     @property
     def music_keys(self) -> List[str]:

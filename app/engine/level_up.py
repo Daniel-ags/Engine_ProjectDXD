@@ -529,8 +529,8 @@ class ExpState(State):
 
 
 class LevelUpScreen():
-    bg_top = SPRITES.get('level_screen_top').convert_alpha()
-    bg_bottom = SPRITES.get('level_screen_bottom').convert_alpha()
+    bg_top = engine.convert_alpha_surface(SPRITES.get('level_screen_top'))
+    bg_bottom = engine.convert_alpha_surface(SPRITES.get('level_screen_bottom'))
     width = bg_bottom.get_width()
     height = bg_bottom.get_height()
 
@@ -676,6 +676,68 @@ class LevelUpScreen():
                 self.start_time = current_time
 
     def draw(self, surf):
+        if DB.ui_screens and DB.ui_screens.find_by_target('level_up'):
+            from app.engine.ui import DEFAULT_RENDERER, build_level_up_context, get_runtime_viewport, get_stat_label_color
+            klass = self.old_class.name if not self.flipped else DB.classes.get(self.unit.klass).name
+            display_level = self.old_level if self.state in ('scroll_in', 'init_wait') and not self.flipped else self.new_level
+            stat_rows = []
+            for idx, stat in enumerate(DB.stats.keys()):
+                if idx >= len(self.stat_list):
+                    break
+                gain = self.stat_list[idx]
+                revealed = self.current_spark >= idx
+                val = self.unit.stats[stat] - (gain if not revealed else 0)
+                gain_text = f'+{gain}' if (revealed and gain > 0) else (str(gain) if (revealed and gain < 0) else '')
+                stat_rows.append({
+                    'nid': stat,
+                    'name': DB.stats.get(stat).name,
+                    'value': val,
+                    'gain': gain,
+                    'gain_text': gain_text,
+                    'revealed': revealed,
+                    'color': get_stat_label_color(stat, unit=self.unit),
+                })
+            ctx = build_level_up_context(
+                game, self.unit, stat_rows,
+                old_level=self.old_level, new_level=self.new_level,
+                display_level=display_level, class_name=klass,
+            )
+            anims_drawn = [False]
+
+            def _portrait(dest, rect, _elem, _ctx):
+                icons.draw_portrait(
+                    dest, self.unit,
+                    bottomright=(rect[0] + rect[2], rect[1] + rect[3] + self.unit_scroll_offset),
+                )
+
+            def _animations(dest, rect, _elem, _ctx):
+                anims_drawn[0] = True
+                t = math.sin(math.radians((engine.get_time() // 10) % 180))
+                new_color = image_mods.blend_colors((88, 16, -40), (-80, -32, 40), t)
+                self.arrow_animations = [a for a in self.arrow_animations if not a.update()]
+                for animation in self.arrow_animations:
+                    animation.draw(dest, blend=new_color)
+                self.animations = [a for a in self.animations if not a.update()]
+                for animation in self.animations:
+                    animation.draw(dest)
+                for font_k, color, text, pos, anim_time in self.simple_nums:
+                    if engine.get_time() - anim_time > 80:
+                        render_text(dest, [font_k], [text], [color], pos, align=HAlignment.RIGHT)
+
+            rendered = DEFAULT_RENDERER.render_target(
+                'level_up', ctx,
+                viewport=get_runtime_viewport(game),
+                slot_renderers={'portrait': _portrait, 'animations': _animations},
+                use_cache=False,
+            )
+            if rendered is not None:
+                if not anims_drawn[0]:
+                    self.arrow_animations = [a for a in self.arrow_animations if not a.update()]
+                    self.animations = [a for a in self.animations if not a.update()]
+                sx, sy, _, _ = rendered.layout.screen_rect
+                surf.blit(rendered.surface, (sx - self.screen_scroll_offset, sy))
+                return surf
+
         sprite_top = self.bg_top.copy()
         sprite_bottom = self.bg_bottom.copy()
         t = math.sin(math.radians((engine.get_time() // 10) % 180))
@@ -1111,16 +1173,81 @@ class SkillSwapLevelUpState(State):
             if has_alert:
                 game.state.change('alert')
 
+    def _draw_confirm_dialog(self, dest, box_x: int, box_y: int, lvl_font_nid: str):
+        dest.blit(self.confirm_bg, (box_x, box_y))
+        prompt_w = text_width(self.confirm_font, self.confirm_prompt)
+        prompt_x = box_x + (self.confirm_box_w - prompt_w) // 2
+        render_text(dest, [self.confirm_font], [self.confirm_prompt], ['yellow'], (prompt_x, box_y + 7))
+
+        center_x = box_x + self.confirm_box_w // 2
+        render_text(dest, [lvl_font_nid], ["Yes"], ['yellow' if self.confirm_idx == 0 else None], (center_x - 34, box_y + 28))
+        render_text(dest, [lvl_font_nid], ["No"], ['yellow' if self.confirm_idx == 1 else None], (center_x + 24, box_y + 28))
+
+        cursor_x = (center_x - 50) if self.confirm_idx == 0 else (center_x + 8)
+        self.confirm_cursor.draw(dest, cursor_x, box_y + 28)
+
     def draw(self, surf):
         if not getattr(self, 'window_bg', None):
             return surf
+
+        lvl_font_nid = 'ui_level_up' if 'ui_level_up' in FONT else 'text'
+
+        if DB.ui_screens and DB.ui_screens.find_by_target('skill_swap_levelup'):
+            from app.engine.ui import DEFAULT_RENDERER, build_skill_swap_context, get_runtime_viewport
+            ctx = build_skill_swap_context(
+                game, self.unit, self.new_skill_obj, self.equipped_skills,
+                getattr(self, 'new_skill_desc_lines', []),
+                confirming=self.confirming, confirm_prompt=self.confirm_prompt,
+            )
+
+            def _equipped_menu(dest, rect, _elem, _ctx):
+                if self.menu:
+                    self.menu.topleft = (rect[0], rect[1])
+                    self.menu.width = max(32, rect[2])
+                    self.menu.draw(dest)
+
+            def _button_hints(dest, rect, _elem, _ctx):
+                if self.button_disp:
+                    dest.blit(self.button_disp, (rect[0], rect[1]))
+
+            def _confirm_dialog(dest, rect, _elem, _ctx):
+                if self.confirming and self.confirm_bg:
+                    bx = rect[0] + (rect[2] - self.confirm_box_w) // 2
+                    by = rect[1] + (rect[3] - self.confirm_box_h) // 2
+                    self._draw_confirm_dialog(dest, bx, by, lvl_font_nid)
+
+            def _new_skill_icon(dest, rect, _elem, _ctx):
+                if self.new_skill_obj:
+                    icons.draw_skill(dest, self.new_skill_obj, (rect[0], rect[1]), compact=False)
+
+            rendered = DEFAULT_RENDERER.render_target(
+                'skill_swap_levelup', ctx,
+                viewport=get_runtime_viewport(game),
+                slot_renderers={
+                    'equipped_menu': _equipped_menu,
+                    'button_hints': _button_hints,
+                    'confirm_dialog': _confirm_dialog,
+                    'new_skill_icon': _new_skill_icon,
+                },
+                use_cache=False,
+            )
+            if rendered is not None:
+                sx, sy, _, _ = rendered.layout.screen_rect
+                surf.blit(rendered.surface, (sx, sy))
+                if self.menu and 'equipped_menu' in rendered.slot_rects:
+                    rx, ry, _, _ = rendered.slot_rects['equipped_menu']
+                    self.menu.topleft = (sx + rx, sy + ry)
+                if self.help_dialog:
+                    self.help_dialog.draw(surf, self.help_pos)
+                if self.confirming and self.confirm_bg and 'confirm_dialog' not in rendered.slot_rects:
+                    self._draw_confirm_dialog(surf, self.confirm_box_x, self.confirm_box_y, lvl_font_nid)
+                return surf
 
         # 1. Contêiner de Skills Ativas (Direita)
         surf.blit(self.window_bg, (self.box_x, self.box_y))
         slots_count = f"{len(self.equipped_skills)}/{self.unit.max_skills}"
         slots_color = 'yellow' if len(self.equipped_skills) < self.unit.max_skills else 'green'
 
-        lvl_font_nid = 'ui_level_up' if 'ui_level_up' in FONT else 'text'
         lvl_font = get_font('ui_level_up', 'text')
         render_text(surf, [lvl_font_nid], ["Skills"], ['yellow'], (self.box_x + 8, 13))
         start_x = (self.box_x + 104) - lvl_font.width("Slots:") - lvl_font.width(slots_count)
@@ -1155,16 +1282,6 @@ class SkillSwapLevelUpState(State):
 
         # Janela de confirmação
         if self.confirming and self.confirm_bg:
-            surf.blit(self.confirm_bg, (self.confirm_box_x, self.confirm_box_y))
-            prompt_w = text_width(self.confirm_font, self.confirm_prompt)
-            prompt_x = self.confirm_box_x + (self.confirm_box_w - prompt_w) // 2
-            render_text(surf, [self.confirm_font], [self.confirm_prompt], ['yellow'], (prompt_x, self.confirm_box_y + 7))
-
-            center_x = self.confirm_box_x + self.confirm_box_w // 2
-            render_text(surf, [lvl_font_nid], ["Yes"], ['yellow' if self.confirm_idx == 0 else None], (center_x - 34, self.confirm_box_y + 28))
-            render_text(surf, [lvl_font_nid], ["No"], ['yellow' if self.confirm_idx == 1 else None], (center_x + 24, self.confirm_box_y + 28))
-
-            cursor_x = (center_x - 50) if self.confirm_idx == 0 else (center_x + 8)
-            self.confirm_cursor.draw(surf, cursor_x, self.confirm_box_y + 28)
+            self._draw_confirm_dialog(surf, self.confirm_box_x, self.confirm_box_y, lvl_font_nid)
 
         return surf

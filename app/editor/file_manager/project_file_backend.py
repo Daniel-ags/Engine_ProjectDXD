@@ -275,6 +275,15 @@ class ProjectFileBackend():
                         new_file = os.path.join(new_dir, f)
                         if not os.path.exists(new_file):
                             os.remove(old_file)
+            # Remove obsolete top-level custom sprite PNGs deleted in memory
+            tmp_custom_dir = os.path.join(self.tmp_proj, 'resources', 'custom_sprites')
+            if os.path.isdir(tmp_custom_dir):
+                valid_sprites = {f'{cs.nid}.png' for cs in RESOURCES.custom_sprites}
+                for f in os.listdir(tmp_custom_dir):
+                    if f.lower().endswith('.png') and f not in valid_sprites:
+                        fpath = os.path.join(tmp_custom_dir, f)
+                        if os.path.isfile(fpath):
+                            os.remove(fpath)
             # then replace the files in the original backup folder and rename it back
             for src_dir, dirs, files in os.walk(self.current_proj):
                 dst_dir = src_dir.replace(self.current_proj, self.tmp_proj)

@@ -1235,6 +1235,15 @@ class Lore(Validator):
         valids = [(lore.name, lore.nid) for lore in self._db.lore.values()]
         return valids
 
+class UIScreen(Validator):
+    def validate(self, text, level):
+        if text in self._db.ui_screens:
+            return text
+        return None
+
+    def valid_entries(self, level: Optional[NID] = None, text: Optional[str] = None) -> List[Tuple[Optional[str], NID]]:
+        return [(screen.name or screen.nid, screen.nid) for screen in self._db.ui_screens.values()]
+
 class WeaponType(Validator):
     def validate(self, text, level):
         if text in self._db.weapons:

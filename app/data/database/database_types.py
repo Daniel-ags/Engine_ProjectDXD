@@ -31,3 +31,4 @@ class DatabaseType(Enum):
   LORE = 28
   RAW_DATA = 29
   CREDIT = 30
+  UI_SCREENS = 31

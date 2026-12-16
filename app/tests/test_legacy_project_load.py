@@ -44,6 +44,17 @@ class LegacyProjectLoadTests(unittest.TestCase):
         self.assertTrue(DB.serialize(str(self.proj_dir), as_chunks=True))
         self.assertTrue(Path(self.proj_dir, 'game_data', 'credit').exists())
 
+    def test_missing_ui_screens_data_loads_as_empty(self):
+        self._delete_data('ui_screens')
+        DB.load(self.proj_dir, CURRENT_SERIALIZATION_VERSION)
+        self.assertEqual(len(DB.ui_screens), 0)
+
+    def test_missing_ui_screens_data_is_written_back_out(self):
+        self._delete_data('ui_screens')
+        DB.load(self.proj_dir, CURRENT_SERIALIZATION_VERSION)
+        self.assertTrue(DB.serialize(str(self.proj_dir), as_chunks=True))
+        self.assertTrue(Path(self.proj_dir, 'game_data', 'ui_screens').exists())
+
     def test_missing_required_data_still_raises(self):
         self._delete_data('units')
         with self.assertRaises(FileNotFoundError):

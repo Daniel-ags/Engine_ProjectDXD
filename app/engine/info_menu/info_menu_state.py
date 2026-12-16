@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import functools
 import logging
-from typing import List, Optional, Tuple, TYPE_CHECKING
+from typing import Any, Dict, List, Optional, Set, Tuple, TYPE_CHECKING
 
 from app.constants import WINHEIGHT, WINWIDTH
 from app.data.database.database import DB
@@ -30,7 +30,16 @@ from app.utilities.enums import HAlignment
 from app.engine.fonts import FONT
 from app.engine.info_menu.multi_desc import PageType, build_dialog_list
 
+from app.engine.ui import (
+    DEFAULT_RENDERER,
+    build_info_menu_context,
+    get_runtime_viewport,
+    make_viewport,
+    register_with_info_graph,
+)
+
 if TYPE_CHECKING:
+    from app.data.database.ui_screens import UIScreenPrefab
     from app.engine.objects.item import ItemObject
 
 class InfoMenuState(State):
@@ -82,10 +91,17 @@ class InfoMenuState(State):
         self.scroll_units = [unit for unit in self.scroll_units if 'Tile' not in unit.tags]
         game.memory['scroll_units'] = None
 
-        self.state = game.memory.get('info_menu_state', info_states[0])
-        if self.state == 'notes' and not (DB.constants.value('unit_notes') and self.unit.notes):
-            self.state = 'personal_data'
         self.growth_flag = False
+        self.active_pages: List[Tuple[str, Optional[UIScreenPrefab]]] = []
+        self.page_ids: List[str] = []
+        self.custom_page_surfs: Dict[str, Any] = {}
+        self._registered_page_help: Set[str] = set()
+        self._shell_help_registered = False
+        self._refresh_pages(self.unit)
+
+        self.state = game.memory.get('info_menu_state', self.page_ids[0])
+        if self.state not in self.page_ids:
+            self.state = self.page_ids[0]
 
         self.fluid = FluidScroll()
 
@@ -131,13 +147,111 @@ class InfoMenuState(State):
         self.class_skill_surf: engine.Surface = None
         self.fatigue_surf: engine.Surface = None
         self.notes_surf: engine.Surface = None
+        self.custom_page_surfs = {}
+        self._registered_page_help = set()
+        self._shell_help_registered = False
 
     def build_arrows(self):
         self.left_arrow = gui.ScrollArrow('left', (103, 3))
         self.right_arrow = gui.ScrollArrow('right', (217, 3), 0.5)
 
+    def _split_skills(self, unit=None):
+        target = unit if unit is not None else self.unit
+        is_uniq = getattr(target, 'is_unique_skill', lambda s: 'unique_skill' in getattr(s, 'components', []))
+        unique_skills = [
+            s for s in target.skills
+            if not skill_system.hidden(s, target) and is_uniq(s)
+        ]
+        class_skills = [
+            s for s in getattr(target, 'current_class_skills', [])
+            if not skill_system.hidden(s, target) and not is_uniq(s)
+        ]
+        personal_skills = [
+            s for s in getattr(target, 'personal_skills', [])
+            if not skill_system.hidden(s, target) and not is_uniq(s)
+        ]
+        categorized_uids = {
+            getattr(s, 'uid', id(s))
+            for s in (unique_skills + class_skills + personal_skills)
+        }
+        status_skills = [
+            s for s in target.skills
+            if not skill_system.hidden(s, target)
+            and getattr(s, 'uid', id(s)) not in categorized_uids
+        ]
+        return unique_skills, class_skills, personal_skills, status_skills
+
+    def _build_ui_context(self, unit=None, page_id: Optional[str] = None, page_title: str = '',
+                          page_index: int = 0, page_count: int = 1, include_skills: bool = True):
+        target = unit if unit is not None else self.unit
+        pid = page_id if page_id is not None else getattr(self, 'state', info_states[0])
+        if include_skills and target is not None:
+            unique_s, class_s, personal_s, status_s = self._split_skills(target)
+        else:
+            unique_s = class_s = personal_s = status_s = []
+        max_skills = max(1, int(getattr(target, 'max_skills', 0) or (DB.constants.value('max_skills') or 12))) if target is not None else None
+        return build_info_menu_context(
+            game, target,
+            page_id=pid,
+            page_title=page_title or pid.replace('_', ' ').title(),
+            page_index=page_index,
+            page_count=page_count,
+            growth_flag=bool(getattr(self, 'growth_flag', False) and pid == 'personal_data'),
+            left_stats=getattr(self, 'left_stats', ()),
+            right_stats=getattr(self, 'right_stats', ()),
+            unique_skills=unique_s,
+            class_skills=class_s,
+            personal_skills=personal_s,
+            status_skills=status_s,
+            max_skills=max_skills,
+        )
+
+    def _default_pages(self, unit) -> List[Tuple[str, Optional[UIScreenPrefab]]]:
+        pages: List[Tuple[str, Optional[UIScreenPrefab]]] = [
+            (pid, None) for pid in info_states
+            if pid != 'notes' or (DB.constants.value('unit_notes') and unit is not None and unit.notes)
+        ]
+        return pages or [(info_states[0], None)]
+
+    def _resolve_pages(self, unit) -> List[Tuple[str, Optional[UIScreenPrefab]]]:
+        custom_pages = DB.ui_screens.get_info_menu_pages() if DB.ui_screens else []
+        if not custom_pages:
+            return self._default_pages(unit)
+        resolved: List[Tuple[str, Optional[UIScreenPrefab]]] = []
+        ctx = None
+        for page in custom_pages:
+            if page.condition:
+                if ctx is None:
+                    ctx = self._build_ui_context(unit, page_id=page.effective_page_id(), include_skills=False)
+                ok, err = ctx.eval_condition(page.condition)
+                if err:
+                    logging.warning("InfoMenu page '%s' condition error: %s", page.nid, err)
+                    continue
+                if not ok:
+                    continue
+            resolved.append((page.effective_page_id(), page))
+        return resolved if resolved else self._default_pages(unit)
+
+    def _refresh_pages(self, unit):
+        self.active_pages = self._resolve_pages(unit)
+        self.page_ids = [pid for pid, _ in self.active_pages]
+
+    def _get_page_screen(self, page_id: str) -> Optional[UIScreenPrefab]:
+        for pid, screen in getattr(self, 'active_pages', ()):
+            if pid == page_id:
+                return screen
+        return None
+
+    def _graph_state_for(self, page_id: Optional[str] = None) -> str:
+        pid = page_id if page_id is not None else self.state
+        return 'growths' if (pid == 'personal_data' and self.growth_flag) else pid
+
     def switch_logo(self, name):
-        if name == 'personal_data':
+        page_screen = self._get_page_screen(name)
+        image = None
+        if page_screen is not None and page_screen.page_logo:
+            image = SPRITES.get(page_screen.page_logo) if page_screen.page_logo in SPRITES else None
+        elif name == 'personal_data':
             image = SPRITES.get('info_title_personal_data')
         elif name == 'equipment':
             image = SPRITES.get('info_title_items')
@@ -147,7 +261,8 @@ class InfoMenuState(State):
             image = SPRITES.get('skills')
         elif name == 'notes':
             image = SPRITES.get('info_title_notes')
-        else:
+        if image is None:
+            self.logo = None
             return
         if self.logo:
             self.logo.switch_image(image)
@@ -237,32 +352,32 @@ class InfoMenuState(State):
                 self.move_up()
 
     def move_left(self):
-        if len(info_states) > 1:
+        if len(self.page_ids) > 1:
             get_sound_thread().play_sfx('Status_Page_Change')
-            index = info_states.index(self.state)
-            new_index = (index - 1) % len(info_states)
-            self.next_state = info_states[new_index]
-            if self.next_state == 'notes' and not (DB.constants.value('unit_notes') and self.unit.notes):
-                new_index = (new_index - 1) % len(info_states)
-                self.next_state = info_states[new_index]
+            index = self.page_ids.index(self.state) if self.state in self.page_ids else 0
+            new_index = (index - 1) % len(self.page_ids)
+            self.next_state = self.page_ids[new_index]
             self.info_graph.last_bb = None
             self.transition = 'LEFT'
             self.left_arrow.pulse()
             self.switch_logo(self.next_state)
 
     def move_right(self):
-        if len(info_states) > 1:
+        if len(self.page_ids) > 1:
             get_sound_thread().play_sfx('Status_Page_Change')
-            index = info_states.index(self.state)
-            new_index = (index + 1) % len(info_states)
-            self.next_state = info_states[new_index]
-            if self.next_state == 'notes' and not (DB.constants.value('unit_notes') and self.unit.notes):
-                new_index = (new_index + 1) % len(info_states)
-                self.next_state = info_states[new_index]
+            index = self.page_ids.index(self.state) if self.state in self.page_ids else 0
+            new_index = (index + 1) % len(self.page_ids)
+            self.next_state = self.page_ids[new_index]
             self.info_graph.last_bb = None
             self.transition = 'RIGHT'
             self.right_arrow.pulse()
             self.switch_logo(self.next_state)
+
+    def _validate_state_for_unit(self, unit):
+        next_ids = [pid for pid, _ in self._resolve_pages(unit)]
+        if self.state not in next_ids:
+            self.state = next_ids[0]
+            self.switch_logo(self.state)
 
     def move_down(self):
         get_sound_thread().play_sfx('Status_Character')
@@ -275,9 +390,7 @@ class InfoMenuState(State):
         else:
             return
         self.next_unit = self.scroll_units[new_index]
-        if self.state == 'notes' and not (DB.constants.value('unit_notes') and self.next_unit.notes):
-            self.state = 'personal_data'
-            self.switch_logo('personal_data')
+        self._validate_state_for_unit(self.next_unit)
         self.transition = 'UP'
 
     def move_up(self):
@@ -291,18 +404,14 @@ class InfoMenuState(State):
         else:
             return
         self.next_unit = self.scroll_units[new_index]
-        if self.state == 'notes' and not (DB.constants.value('unit_notes') and self.next_unit.notes):
-            self.state = 'personal_data'
-            self.switch_logo('personal_data')
+        self._validate_state_for_unit(self.next_unit)
         self.transition = 'DOWN'
 
     def move_traveler(self):
         get_sound_thread().play_sfx('Status_Character')
         self.rescuer = self.unit
         self.next_unit = game.get_unit(self.unit.traveler)
-        if self.state == 'notes' and not (DB.constants.value('unit_notes') and self.next_unit.notes):
-            self.state = 'personal_data'
-            self.switch_logo('personal_data')
+        self._validate_state_for_unit(self.next_unit)
         self.transition = 'DOWN'
 
     def handle_mouse(self):
@@ -351,6 +460,11 @@ class InfoMenuState(State):
                     self.scroll_offset_y = 160 if self.transition == 'DOWN' else -160
                 else:
                     self.unit = self.next_unit
+                    self._refresh_pages(self.unit)
+                    if self.state not in self.page_ids:
+                        self.state = self.page_ids[0]
+                    self.info_graph.set_current_state(self._graph_state_for())
+                    self.switch_logo(self.state)
                     self.reset_surfs(keep_last_info_graph_aabb=True)
                     self.transition_counter = 0
 
@@ -373,11 +487,274 @@ class InfoMenuState(State):
                     self.scroll_offset_x = out_offsets[counter] if self.transition == 'RIGHT' else -out_offsets[counter]
                 else:
                     self.state = self.next_state
-                    self.info_graph.set_current_state(self.state)
+                    self.info_graph.set_current_state(self._graph_state_for())
                     self.transition_counter = 1
                     self.scroll_offset_x = in_offsets[0] if self.transition == 'RIGHT' else -in_offsets[0]
 
+    def _get_page_slot_renderers(self):
+        def _personal(dest, rect, _elem, _ctx):
+            if not self.personal_data_surf:
+                self.personal_data_surf = self.create_personal_data_surf()
+            self.draw_stat_surf(self.personal_data_surf)
+            dest.blit(self.personal_data_surf, (rect[0], rect[1]))
+
+        def _growths(dest, rect, _elem, _ctx):
+            if not self.growths_surf:
+                self.growths_surf = self.create_personal_data_surf(growths=True)
+            dest.blit(self.growths_surf, (rect[0], rect[1]))
+
+        def _fatigue(dest, rect, _elem, _ctx):
+            if DB.constants.value('fatigue') and self.unit.team == 'player' and game.game_vars.get('_fatigue'):
+                if not self.fatigue_surf:
+                    self.fatigue_surf = self.create_fatigue_surf()
+                dest.blit(self.fatigue_surf, (rect[0], rect[1]))
+
+        def _equipment(dest, rect, _elem, _ctx):
+            if not self.equipment_surf:
+                self.equipment_surf = self.create_equipment_surf()
+            dest.blit(self.equipment_surf, (rect[0], rect[1]))
+
+        def _wexp(dest, rect, _elem, _ctx):
+            if not self.wexp_surf:
+                self.wexp_surf = self.create_wexp_surf()
+            dest.blit(self.wexp_surf, (rect[0], rect[1]))
+
+        def _supports(dest, rect, _elem, _ctx):
+            if not self.support_surf:
+                self.support_surf = self.create_support_surf()
+            dest.blit(self.support_surf, (rect[0], rect[1]))
+
+        def _skills(dest, rect, _elem, _ctx):
+            if not self.skill_surf:
+                self.skill_surf = self.create_skill_surf()
+            dest.blit(self.skill_surf, (rect[0], rect[1]))
+
+        def _notes(dest, rect, _elem, _ctx):
+            if not self.notes_surf:
+                self.notes_surf = self.create_notes_surf()
+            dest.blit(self.notes_surf, (rect[0], rect[1]))
+
+        return {
+            'personal_data': _personal,
+            'growths': _growths,
+            'fatigue': _fatigue,
+            'equipment': _equipment,
+            'wexp': _wexp,
+            'supports': _supports,
+            'skills': _skills,
+            'notes': _notes,
+        }
+
+    def _render_custom_page(self, page_screen: UIScreenPrefab, page_w: int, page_h: int,
+                            page_offset: Tuple[int, int]):
+        graph_state = self._graph_state_for()
+        cache_key = (graph_state, page_w, page_h)
+        cached = self.custom_page_surfs.get(cache_key)
+        if cached is not None:
+            return cached
+        page_idx = self.page_ids.index(self.state) if self.state in self.page_ids else 0
+        ctx = self._build_ui_context(
+            self.unit,
+            page_id=self.state,
+            page_title=page_screen.name or self.state.replace('_', ' ').title(),
+            page_index=page_idx,
+            page_count=len(self.page_ids),
+        )
+        vp = make_viewport(max(1, page_w), max(1, page_h))
+        rendered = DEFAULT_RENDERER.render_screen(
+            page_screen, ctx, viewport=vp,
+            slot_renderers=self._get_page_slot_renderers(),
+            use_cache=False,
+        )
+        page_surf = engine.create_surface((max(1, page_w), max(1, page_h)), transparent=True)
+        sx, sy, _, _ = rendered.layout.screen_rect
+        page_surf.blit(rendered.surface, (sx, sy))
+        self.custom_page_surfs[cache_key] = page_surf
+        if graph_state not in self._registered_page_help:
+            register_with_info_graph(
+                self.info_graph,
+                rendered.help_regions_in_viewport(),
+                graph_state,
+                offset=page_offset,
+            )
+            self._registered_page_help.add(graph_state)
+        return page_surf
+
+    def _draw_builtin_page(self, main_surf):
+        if self.state == 'personal_data':
+            if self.growth_flag:
+                if not self.growths_surf:
+                    self.growths_surf = self.create_personal_data_surf(growths=True)
+                self.draw_growths_surf(main_surf)
+            else:
+                if not self.personal_data_surf:
+                    self.personal_data_surf = self.create_personal_data_surf()
+                self.draw_stat_surf(self.personal_data_surf)
+                self.draw_personal_data_surf(main_surf)
+            if DB.constants.value('fatigue') and self.unit.team == 'player' and \
+                    game.game_vars.get('_fatigue'):
+                if not self.fatigue_surf:
+                    self.fatigue_surf = self.create_fatigue_surf()
+                self.draw_fatigue_surf(main_surf)
+
+        elif self.state == 'equipment':
+            if not self.equipment_surf:
+                self.equipment_surf = self.create_equipment_surf()
+            self.draw_equipment_surf(main_surf)
+
+        elif self.state == 'supports_wlvl':
+            if not self.wexp_surf:
+                self.wexp_surf = self.create_wexp_surf()
+            self.draw_wexp_surf(main_surf)
+            if not self.support_surf:
+                self.support_surf = self.create_support_surf()
+            self.draw_support_surf(main_surf)
+
+        elif self.state == 'skills':
+            if not self.skill_surf:
+                self.skill_surf = self.create_skill_surf()
+            self.draw_skill_surf(main_surf)
+
+        elif self.state == 'notes':
+            if not self.notes_surf:
+                self.notes_surf = self.create_notes_surf()
+            self.draw_notes_surf(main_surf)
+
+    def _draw_custom_shell(self, surf):
+        page_screen = self._get_page_screen(self.state)
+        page_idx = self.page_ids.index(self.state) if self.state in self.page_ids else 0
+        page_title = (page_screen.name if page_screen and page_screen.name else self.state.replace('_', ' ').title())
+        ctx = self._build_ui_context(
+            self.unit, page_id=self.state, page_title=page_title,
+            page_index=page_idx, page_count=len(self.page_ids),
+        )
+        vp = get_runtime_viewport(game)
+        num_states = len(self.page_ids)
+
+        def _bg(dest, rect, _elem, _ctx):
+            if self.bg:
+                self.bg.draw(dest)
+            else:
+                dest.blit(SPRITES.get('bg_black'), (rect[0], rect[1]))
+
+        def _portrait_section(dest, rect, _elem, _ctx):
+            if not self.portrait_surf:
+                self.portrait_surf = self.create_portrait_section()
+            section = self.portrait_surf.copy()
+            if self.transparency:
+                section = image_mods.make_translucent(section, self.transparency)
+            dest.blit(section, (rect[0], rect[1] + self.scroll_offset_y))
+
+        def _portrait(dest, rect, _elem, _ctx):
+            im, offset = None, (0, 0)
+            if not self.current_portrait:
+                portrait = RESOURCES.portraits.get(self.unit.portrait_nid)
+                if portrait:
+                    self.current_portrait = InfoMenuPortrait(portrait, DB.constants.value('info_menu_blink'))
+                else:
+                    im, offset = icons.get_portrait(self.unit)
+            if self.current_portrait:
+                self.current_portrait.update()
+                im = self.current_portrait.create_image()
+                offset = self.current_portrait.portrait.get_info_coord()
+            if im:
+                im_surf = engine.subsurface(im, (*offset, INFO_PORTRAIT_WIDTH, INFO_PORTRAIT_HEIGHT))
+                if self.transparency:
+                    im_surf = image_mods.make_translucent(im_surf, self.transparency)
+                px = rect[0] + (rect[2] - im_surf.get_width()) // 2
+                py = rect[1] + (rect[3] - im_surf.get_height()) // 2 + self.scroll_offset_y
+                dest.blit(im_surf, (px, py))
+
+        def _hp_section(dest, rect, _elem, _ctx):
+            if self.state == 'personal_data' and self.growth_flag:
+                if not self.hp_growth_surf:
+                    self.hp_growth_surf = self.create_hp_section(growths=True)
+                hp_s = self.hp_growth_surf
+            else:
+                if not self.hp_surf:
+                    self.hp_surf = self.create_hp_section()
+                hp_s = self.hp_surf
+            if self.transparency:
+                hp_s = image_mods.make_translucent(hp_s, self.transparency)
+            dest.blit(hp_s, (rect[0], rect[1] + self.scroll_offset_y))
+
+        def _map_sprite(dest, rect, _elem, _ctx):
+            if not self.transparency:
+                active_sprite = self.unit.sprite.create_image('active')
+                px = rect[0] + (rect[2] - active_sprite.get_width()) // 2
+                py = rect[1] + (rect[3] - active_sprite.get_height()) // 2 + self.scroll_offset_y
+                dest.blit(active_sprite, (px, py))
+
+        def _page_header(dest, rect, _elem, _ctx):
+            if self.logo:
+                self.logo.update()
+                img = getattr(self.logo, 'image', None)
+                if img is not None:
+                    dest.blit(img, (rect[0] + (rect[2] - img.get_width()) // 2,
+                                    rect[1] + (rect[3] - img.get_height()) // 2))
+                else:
+                    self.logo.draw(dest)
+            else:
+                render_text(dest, [self.font_name], [page_title], [None],
+                            (rect[0] + rect[2] // 2, rect[1]), HAlignment.CENTER)
+
+        def _page_arrows(dest, rect, _elem, _ctx):
+            if num_states > 1:
+                self.left_arrow.topleft = (rect[0], rect[1])
+                self.right_arrow.topleft = (max(rect[0], rect[0] + rect[2] - 16), rect[1])
+                self.draw_top_arrows(dest)
+
+        def _page_content(dest, rect, _elem, _ctx):
+            rx, ry, rw, rh = rect
+            if rw <= 0 or rh <= 0:
+                return
+            if page_screen is not None:
+                content = self._render_custom_page(page_screen, rw, rh, (rx, ry))
+            else:
+                full = engine.create_surface((WINWIDTH, WINHEIGHT), transparent=True)
+                self._draw_builtin_page(full)
+                cw = min(rw, max(0, WINWIDTH - 96))
+                ch = min(rh, WINHEIGHT)
+                content = engine.subsurface(full, (96, 0, cw, ch)) if (cw > 0 and ch > 0) else engine.create_surface((1, 1), transparent=True)
+            cw, ch = content.get_size()
+            src_x = max(0, -self.scroll_offset_x)
+            dst_x = max(0, self.scroll_offset_x)
+            vis_w = min(cw - src_x, rw - dst_x)
+            vis_h = min(ch, rh)
+            if vis_w > 0 and vis_h > 0:
+                clipped = engine.subsurface(content, (src_x, 0, vis_w, vis_h))
+                dest.blit(clipped, (rx + dst_x, ry + self.scroll_offset_y))
+
+        slot_renderers = {
+            'background': _bg,
+            'portrait_section': _portrait_section,
+            'portrait': _portrait,
+            'hp_section': _hp_section,
+            'map_sprite': _map_sprite,
+            'page_header': _page_header,
+            'page_arrows': _page_arrows,
+            'page_content': _page_content,
+        }
+        rendered = DEFAULT_RENDERER.render_target(
+            'info_menu', ctx, viewport=vp, slot_renderers=slot_renderers, use_cache=False
+        )
+        if rendered is None:
+            return False
+        if not self._shell_help_registered:
+            register_with_info_graph(self.info_graph, rendered.help_regions_in_viewport(), 'all')
+            self._shell_help_registered = True
+        sx, sy, _, _ = rendered.layout.screen_rect
+        surf.blit(rendered.surface, (sx, sy))
+        return True
+
     def draw(self, surf):
+        if DB.ui_screens and DB.ui_screens.find_by_target('info_menu') and self._draw_custom_shell(surf):
+            if self.info_graph.current_bb or self.info_graph.last_bb:
+                self.info_graph.draw(surf)
+            if not self.transition:
+                self.mouse_indicator.draw(surf)
+            return surf
+
         if self.bg:
             self.bg.draw(surf)
         else:
@@ -561,55 +938,21 @@ class InfoMenuState(State):
         if self.logo:
             self.logo.update()
             self.logo.draw(top_surf)
-        if DB.constants.value('unit_notes') and self.unit.notes:
-            num_states = len(info_states)
-        else:
-            num_states = len(info_states) - 1
-        page = str(info_states.index(self.state) + 1) + '/' + str(num_states)
+        num_states = len(self.page_ids)
+        page_idx = self.page_ids.index(self.state) if self.state in self.page_ids else 0
+        page = str(page_idx + 1) + '/' + str(num_states)
         typeface = 'number_small4' if 'number_small4' in FONT else 'small'
         render_text(top_surf, [typeface], [page], [], (236, 13), HAlignment.RIGHT)
 
         if num_states > 1:
             self.draw_top_arrows(top_surf)
 
-        if self.state == 'personal_data':
-            if self.growth_flag:
-                if not self.growths_surf:
-                    self.growths_surf = self.create_personal_data_surf(growths=True)
-                self.draw_growths_surf(main_surf)
-            else:
-                if not self.personal_data_surf:
-                    self.personal_data_surf = self.create_personal_data_surf()
-                self.draw_stat_surf(self.personal_data_surf)
-                self.draw_personal_data_surf(main_surf)
-            if DB.constants.value('fatigue') and self.unit.team == 'player' and \
-                    game.game_vars.get('_fatigue'):
-                if not self.fatigue_surf:
-                    self.fatigue_surf = self.create_fatigue_surf()
-                self.draw_fatigue_surf(main_surf)
-
-        elif self.state == 'equipment':
-            if not self.equipment_surf:
-                self.equipment_surf = self.create_equipment_surf()
-            self.draw_equipment_surf(main_surf)
-
-        elif self.state == 'supports_wlvl':
-            if not self.wexp_surf:
-                self.wexp_surf = self.create_wexp_surf()
-            self.draw_wexp_surf(main_surf)
-            if not self.support_surf:
-                self.support_surf = self.create_support_surf()
-            self.draw_support_surf(main_surf)
-
-        elif self.state == 'skills':
-            if not self.skill_surf:
-                self.skill_surf = self.create_skill_surf()
-            self.draw_skill_surf(main_surf)
-
-        elif self.state == 'notes':
-            if not self.notes_surf:
-                self.notes_surf = self.create_notes_surf()
-            self.draw_notes_surf(main_surf)
+        page_screen = self._get_page_screen(self.state)
+        if page_screen is not None:
+            custom_surf = self._render_custom_page(page_screen, max(1, WINWIDTH - 96), WINHEIGHT, (96, 0))
+            main_surf.blit(custom_surf, (96, 0))
+        else:
+            self._draw_builtin_page(main_surf)
 
         offset_x = max(96, 96 - self.scroll_offset_x)
         main_surf = engine.subsurface(main_surf, (offset_x, 0, main_surf.get_width() - offset_x, WINHEIGHT))
@@ -951,30 +1294,7 @@ class InfoMenuState(State):
         surf = engine.create_surface((WINWIDTH - 96, WINHEIGHT), transparent=True)
         panel_w = surf.get_width()
 
-        is_uniq = getattr(self.unit, 'is_unique_skill', lambda s: 'unique_skill' in getattr(s, 'components', []))
-
-        unique_skills = [
-            s for s in self.unit.skills
-            if not skill_system.hidden(s, self.unit) and is_uniq(s)
-        ]
-        class_skills = [
-            s for s in getattr(self.unit, 'current_class_skills', [])
-            if not skill_system.hidden(s, self.unit) and not is_uniq(s)
-        ]
-        personal_skills = [
-            s for s in getattr(self.unit, 'personal_skills', [])
-            if not skill_system.hidden(s, self.unit) and not is_uniq(s)
-        ]
-
-        categorized_uids = {
-            getattr(s, 'uid', id(s))
-            for s in (unique_skills + class_skills + personal_skills)
-        }
-        status_skills = [
-            s for s in self.unit.skills
-            if not skill_system.hidden(s, self.unit)
-            and getattr(s, 'uid', id(s)) not in categorized_uids
-        ]
+        unique_skills, class_skills, personal_skills, status_skills = self._split_skills()
 
         class_logo = SPRITES.get('class_skills') if 'class_skills' in SPRITES else None
         unique_logo = SPRITES.get('unique_skill') if 'unique_skill' in SPRITES else None
@@ -1050,7 +1370,7 @@ class InfoMenuState(State):
 
         pairs = pairs[:6]
 
-        top = self.wexp_surf.get_height() + 24
+        top = (self.wexp_surf.get_height() if self.wexp_surf else 0) + 24
         for idx, pair in enumerate(pairs):
             x, y = (idx) % 2, idx // 2
             other_unit = None

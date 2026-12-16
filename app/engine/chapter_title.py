@@ -1,4 +1,5 @@
 from app.constants import WINWIDTH, WINHEIGHT
+from app.data.database.database import DB
 
 from app.engine.sprites import SPRITES
 from app.engine.sound import get_sound_thread
@@ -11,8 +12,8 @@ from app.engine.game_state import game
 class ChapterTitleState(State):
     name = 'chapter_title'
 
-    sigil1 = SPRITES.get('chapter_title_sigil').convert_alpha()
-    sigil2 = SPRITES.get('chapter_title_sigil2').convert_alpha()
+    sigil1 = engine.convert_alpha_surface(SPRITES.get('chapter_title_sigil'))
+    sigil2 = engine.convert_alpha_surface(SPRITES.get('chapter_title_sigil2'))
 
     def start(self):
         """
@@ -112,6 +113,59 @@ class ChapterTitleState(State):
 
     def draw(self, surf):
         engine.fill(surf, (0, 0, 0))
+        if DB.ui_screens and DB.ui_screens.find_by_target('chapter_title'):
+            from app.engine.ui import DEFAULT_RENDERER, build_chapter_title_context, get_runtime_viewport
+            ctx = build_chapter_title_context(
+                game, getattr(self, 'title', ''),
+                phase_state=getattr(self, 'state', 'wait'),
+                sigil_fade=getattr(self, 'sigil_fade', 1.0),
+                banner_fade=getattr(self, 'banner_fade', 1.0),
+            )
+
+            def _bg(dest, _rect, _elem, _ctx):
+                if getattr(self, 'bg', None):
+                    self.bg.update()
+                    self.bg.draw(dest)
+
+            def _sigil(dest, rect, _elem, _ctx):
+                sigil_outline = image_mods.make_translucent(self.sigil1, 1 - self.sigil_fade)
+                sigil_middle = image_mods.make_translucent(self.sigil2, 1 - self.sigil_fade)
+                cx = rect[0] + (rect[2] - sigil_outline.get_width()) // 2
+                cy = rect[1] + (rect[3] - sigil_outline.get_height()) // 2
+                dest.blit(sigil_outline, (cx + 1, cy + 1))
+                dest.blit(sigil_middle, (cx, cy))
+
+            def _ribbon(dest, rect, _elem, _ctx):
+                if self.state in ('ribbon_fade_in', 'wait', 'ribbon_close', 'sigil_out', 'end') and self.banner_grow_y > 0:
+                    new_ribbon = engine.copy_surface(self.ribbon)
+                    title_font = get_font('chapter_title', 'chapter-yellow')
+                    name_width = title_font.width(self.title)
+                    position = (new_ribbon.get_width() // 2 - name_width // 2, self.ribbon.get_height() // 2 - 6)
+                    title_font.blit(self.title, new_ribbon, position)
+                    sub = (0, (self.ribbon.get_height() - self.banner_grow_y) // 2, self.ribbon.get_width(), self.banner_grow_y)
+                    new_ribbon = engine.subsurface(new_ribbon, sub)
+                    dest.blit(new_ribbon, (rect[0] + (rect[2] - new_ribbon.get_width()) // 2,
+                                           rect[1] + (rect[3] - new_ribbon.get_height()) // 2))
+
+            def _banner(dest, rect, _elem, _ctx):
+                if self.banner_grow_x > 0 and self.banner_grow_y > 0:
+                    b_surf = image_mods.make_translucent(SPRITES.get('chapter_title_banner'), self.banner_fade)
+                    bw = min(b_surf.get_width(), self.banner_grow_x)
+                    bh = min(b_surf.get_height(), self.banner_grow_y)
+                    b_surf = engine.subsurface(b_surf, (0, 0, bw, bh))
+                    dest.blit(b_surf, (rect[0] + (rect[2] - bw) // 2, rect[1] + (rect[3] - bh) // 2))
+
+            rendered = DEFAULT_RENDERER.render_target(
+                'chapter_title', ctx,
+                viewport=get_runtime_viewport(game),
+                slot_renderers={'background': _bg, 'sigil': _sigil, 'ribbon': _ribbon, 'banner': _banner},
+                use_cache=False,
+            )
+            if rendered is not None:
+                sx, sy, _, _ = rendered.layout.screen_rect
+                surf.blit(rendered.surface, (sx, sy))
+                return surf
+
         self.bg.update()
         self.bg.draw(surf)
 

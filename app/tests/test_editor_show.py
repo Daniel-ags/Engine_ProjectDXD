@@ -82,6 +82,7 @@ class EditorWindowsCase(unittest.TestCase):
             'Terrain': m.TerrainDatabase.edit, 'Stats': m.StatTypeDatabase.edit, 'Constants': m.ConstantDatabase.edit,
             'Difficulty Modes': m.DifficultyModeDatabase.edit, 'Supports': m.support_pair_tab.get_full_editor,
             'Lore': m.NewLoreDatabase.edit, 'Raw Data': m.RawDataDatabase.edit, 'Credit': m.NewCreditDatabase.edit,
+            'UI Screens': m.UIScreenDatabase.edit,
             'Icons': m.icon_tab.get_full_editor, 'Portraits': m.NewPortraitDatabase.edit,
             'Map Animations': m.MapAnimationDatabase.edit, 'Backgrounds': m.PanoramaDatabase.edit,
             'Map Sprites': m.NewMapSpriteDatabase.edit, 'Combat Animations': m.new_combat_animation_tab.get_full_editor,

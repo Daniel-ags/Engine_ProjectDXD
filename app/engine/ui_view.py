@@ -119,6 +119,8 @@ class UIView():
         self.obj_info_disp = None
         self.attack_info_disp = None
         self.spell_info_disp = None
+        self._attack_info_custom = None
+        self._spell_info_custom = None
         self.initiative_info_disp = None
 
         self.initiative_info_offset = 0
@@ -252,11 +254,17 @@ class UIView():
             self.initiative_info_disp = None
 
         # === Final drawing
+        map_left, map_top, map_right, map_bottom = 0, 0, WINWIDTH, WINHEIGHT
+        if getattr(game, 'tilemap', None) is not None and getattr(game, 'camera', None) is not None:
+            from app.engine.ui.viewport import get_runtime_viewport
+            ml, mt, mw, mh = get_runtime_viewport(game).map_rect
+            map_left, map_top, map_right, map_bottom = ml, mt, ml + mw, mt + mh
+
         if game.state.current() in self.legal_states and self.unit_info_disp:
             if not DB.constants.value('initiative') or not game.initiative.draw_me:
                 width = self.unit_info_disp.get_width()
-                x = self.unit_slide.shown_width(width) - width
-                y = 0 if self.unit_info_top else WINHEIGHT - self.unit_info_disp.get_height()
+                x = map_left + self.unit_slide.shown_width(width) - width
+                y = map_top if self.unit_info_top else map_bottom - self.unit_info_disp.get_height()
                 surf.blit(self.unit_info_disp, (x, y))
 
         # Display terrain with none, GBA, or Hybrid fog (hybrid only if in previously_visited_tile)
@@ -270,15 +278,15 @@ class UIView():
                 # Should be in bottom. Can be in bottomleft or bottomright, depending on where cursor is. May move to the top if Initiative is enabled.
                 if self.tile_info_left:
                     if self.initiative_info_disp and game.cursor.position[1] < TILEY // 2 + game.camera.get_y():
-                        surf.blit(self.tile_info_disp, (5 - hidden, 0)) # Topleft
+                        surf.blit(self.tile_info_disp, (map_left + 5 - hidden, map_top)) # Topleft
                     else:
-                        surf.blit(self.tile_info_disp, (5 - hidden, WINHEIGHT - self.tile_info_disp.get_height() - 3)) # Bottomleft
+                        surf.blit(self.tile_info_disp, (map_left + 5 - hidden, map_bottom - self.tile_info_disp.get_height() - 3)) # Bottomleft
                 else:
-                    xpos = WINWIDTH - width - 5 + hidden
+                    xpos = map_right - width - 5 + hidden
                     if self.initiative_info_disp and game.cursor.position[1] < TILEY // 2 + game.camera.get_y():
-                        surf.blit(self.tile_info_disp, (xpos, 0))
+                        surf.blit(self.tile_info_disp, (xpos, map_top))
                     else:
-                        ypos = WINHEIGHT - self.tile_info_disp.get_height() - 3
+                        ypos = map_bottom - self.tile_info_disp.get_height() - 3
                         surf.blit(self.tile_info_disp, (xpos, ypos)) # Bottomright
 
         # Only if we actually have a simple objective
@@ -286,13 +294,13 @@ class UIView():
             # Topright, or bottomright while the cursor is in the topright. It comes in
             # from the top or the bottom of the screen
             height = self.obj_info_disp.get_height()
-            x = WINWIDTH - 4 - self.obj_info_disp.get_width()
+            x = map_right - 4 - self.obj_info_disp.get_width()
             if self.obj_top:
                 hidden = height + 1 - self.obj_slide.shown_width(height + 1)
-                surf.blit(self.obj_info_disp, (x, 1 - hidden))
+                surf.blit(self.obj_info_disp, (x, map_top + 1 - hidden))
             else:
                 hidden = height + 4 - self.obj_slide.shown_width(height + 4)
-                surf.blit(self.obj_info_disp, (x, WINHEIGHT - 4 - height + hidden))
+                surf.blit(self.obj_info_disp, (x, map_bottom - 4 - height + hidden))
 
         if self.initiative_info_disp:
             if game.cursor.position[1] < TILEY // 2 + game.camera.get_y():
@@ -331,6 +339,13 @@ class UIView():
         return surf
 
     def create_unit_info(self, unit):
+        if DB.ui_screens:
+            from app.engine.ui import DEFAULT_RENDERER, build_unit_info_context, get_runtime_viewport
+            rendered = DEFAULT_RENDERER.render_target(
+                'unit_info', build_unit_info_context(game, unit), viewport=get_runtime_viewport(game)
+            )
+            if rendered is not None:
+                return rendered.surface
         font = FONT['info-grey']
         dimensions = (112, 40)
         width, height = dimensions
@@ -386,9 +401,35 @@ class UIView():
             self.tile_info_surfs[key] = self.build_tile_info(terrain_nid, current_hp)
         return self.tile_info_surfs[key]
 
+    @staticmethod
+    def _get_terrain_bonuses(terrain) -> Tuple[int, int]:
+        tile_def, tile_avoid = 0, 0
+        if terrain and terrain.status:
+            status_prefab = DB.skills.get(terrain.status)
+            if status_prefab:
+                for component in status_prefab.components:
+                    if component.defines('tile_def'):
+                        tile_def += component.tile_def()
+                    if component.defines('tile_avoid'):
+                        tile_avoid += component.tile_avoid()
+            else:
+                logging.error("Could not find status %s for terrain %s", terrain.status, terrain.nid)
+        return tile_def, tile_avoid
+
     def build_tile_info(self, terrain_nid: NID, current_hp: Optional[int]) -> engine.Surface:
         """The terrain window for terrain_nid, with the HP of a tile unit on it if there is one"""
         terrain = DB.terrain.get(terrain_nid)
+        tile_def, tile_avoid = self._get_terrain_bonuses(terrain) if current_hp is None else (0, 0)
+        if DB.ui_screens:
+            from app.engine.ui import DEFAULT_RENDERER, build_tile_info_context, get_runtime_viewport
+            rendered = DEFAULT_RENDERER.render_target(
+                'tile_info',
+                build_tile_info_context(game, terrain, current_hp, tile_def, tile_avoid),
+                viewport=get_runtime_viewport(game),
+                use_cache=False,
+            )
+            if rendered is not None:
+                return rendered.surface
         if current_hp is not None:
             bg_surf = SPRITES.get('tile_info_destructible_opaque').copy()
             bg_surf = image_mods.make_translucent(bg_surf, .1)
@@ -399,17 +440,6 @@ class UIView():
         else:
             bg_surf = SPRITES.get('tile_info_quick_opaque').copy()
             bg_surf = image_mods.make_translucent(bg_surf, .1)
-            tile_def, tile_avoid = 0, 0
-            if terrain.status:
-                status_prefab = DB.skills.get(terrain.status)
-                if status_prefab:
-                    for component in status_prefab.components:
-                        if component.defines('tile_def'):
-                            tile_def += component.tile_def()
-                        if component.defines('tile_avoid'):
-                            tile_avoid += component.tile_avoid()
-                else:
-                    logging.error("Could not find status %s for terrain %s", terrain.status, terrain.nid)
             render_text(bg_surf, ['small'], [str(tile_def)], [None], (bg_surf.get_width() - 4, 17), HAlignment.RIGHT)
             render_text(bg_surf, ['small'], [str(tile_avoid)], [None], (bg_surf.get_width() - 4, 25), HAlignment.RIGHT)
 
@@ -433,6 +463,16 @@ class UIView():
 
     def build_obj_info(self, text_lines: Tuple[str, ...]) -> engine.Surface:
         """The goal window, showing text_lines"""
+        if DB.ui_screens:
+            from app.engine.ui import DEFAULT_RENDERER, build_obj_info_context, get_runtime_viewport
+            rendered = DEFAULT_RENDERER.render_target(
+                'obj_info',
+                build_obj_info_context(game, text_lines),
+                viewport=get_runtime_viewport(game),
+                use_cache=False,
+            )
+            if rendered is not None:
+                return rendered.surface
         longest_surf_width = text_funcs.get_max_width('text', text_lines)
         bg_surf = base_surf.create_base_surf(longest_surf_width + 16, 16 * len(text_lines) + 8)
 
@@ -455,6 +495,7 @@ class UIView():
 
     def prepare_attack_info(self):
         self.attack_info_disp = None
+        self._attack_info_custom = None
         self.attack_info_slide.reset()
         self.attack_info_args = None
         # As on the GBA, it is not up until the frame after it is asked for
@@ -479,6 +520,8 @@ class UIView():
     def reset_info(self):
         self.attack_info_disp = None
         self.spell_info_disp = None
+        self._attack_info_custom = None
+        self._spell_info_custom = None
 
     def _build_forecast_background(self, grandmaster: bool, detailed_flag: bool, crit_flag: bool, guard_flag: bool, 
                                     a_assist_flag: bool, d_assist_flag: bool,
@@ -566,7 +609,35 @@ class UIView():
 
         return surf
 
+    @staticmethod
+    def _compute_attack_stats(attacker, weapon, defender, crit_flag: bool):
+        def_weapon = resolve_weapon(defender)
+        mt = combat_calcs.compute_damage(attacker, defender, weapon, def_weapon, 'attack', (0, 0))
+        atk = combat_calcs.compute_damage_before_resist(attacker, defender, weapon, def_weapon, 'attack', (0, 0))
+        res = combat_calcs.compute_resist(defender, attacker, def_weapon, weapon, 'defense', (0, 0))
+        hit = combat_calcs.compute_hit(attacker, defender, weapon, def_weapon, 'attack', (0, 0))
+        crit = combat_calcs.compute_crit(attacker, defender, weapon, def_weapon, 'attack', (0, 0))
+
+        if defender.get_weapon() and \
+                combat_calcs.can_counterattack(attacker, weapon, defender, defender.get_weapon()):
+            e_mt = combat_calcs.compute_damage(defender, attacker, def_weapon, weapon, 'defense', (0, 0))
+            e_atk = combat_calcs.compute_damage_before_resist(defender, attacker, def_weapon, weapon, 'defense', (0, 0))
+            e_res = combat_calcs.compute_resist(attacker, defender, weapon, def_weapon, 'attack', (0, 0))
+            e_hit = combat_calcs.compute_hit(defender, attacker, def_weapon, weapon, 'defense', (0, 0))
+            if crit_flag:
+                e_crit = combat_calcs.compute_crit(defender, attacker, def_weapon, weapon, 'defense', (0, 0))
+            else:
+                e_crit = 0
+        else:
+            e_mt = '--'
+            e_atk = '--'
+            e_res = '--'
+            e_hit = '--'
+            e_crit = '--'
+        return mt, atk, res, hit, crit, e_mt, e_atk, e_res, e_hit, e_crit
+
     def create_attack_info(self, attacker, weapon, defender, a_assist=None, d_assist=None):
+        self._attack_info_custom = None
         def blit_num(surf, num, x_pos, y_pos):
             if num is None or num == '--':
                 # x_pos - 1 to center -- with general center of 2 digit numbers
@@ -592,6 +663,32 @@ class UIView():
                     combat_calcs.can_counterattack(attacker, weapon, defender, defender.get_weapon())
         else:
             a_assist_flag = d_assist_flag = False
+
+        c_mt, c_atk, c_res, c_hit, c_crit, c_emt, c_eatk, c_eres, c_ehit, c_ecrit = \
+            self._compute_attack_stats(attacker, weapon, defender, bool(crit_flag))
+        if DB.ui_screens and DB.ui_screens.find_by_target('attack_info'):
+            from app.engine.ui import DEFAULT_RENDERER, build_attack_info_context, get_runtime_viewport
+            ctx = build_attack_info_context(
+                game, attacker, weapon, defender,
+                {
+                    'mt': c_mt, 'atk': c_atk, 'res': c_res, 'hit': c_hit, 'crit': c_crit,
+                    'e_mt': c_emt, 'e_atk': c_eatk, 'e_res': c_eres, 'e_hit': c_ehit, 'e_crit': c_ecrit,
+                },
+                flags={
+                    'crit_flag': bool(crit_flag),
+                    'detailed_flag': bool(detailed_flag),
+                    'grandmaster': bool(grandmaster),
+                    'guard_flag': bool(guard_flag),
+                    'a_assist_flag': bool(a_assist_flag),
+                    'd_assist_flag': bool(d_assist_flag),
+                },
+            )
+            rendered = DEFAULT_RENDERER.render_target(
+                'attack_info', ctx, viewport=get_runtime_viewport(game), use_cache=False
+            )
+            if rendered is not None:
+                self._attack_info_custom = rendered
+                return rendered.surface
 
         a_team = game.teams.get(attacker.team)
         d_team = game.teams.get(defender.team)
@@ -671,28 +768,8 @@ class UIView():
             render_text(surf, [COMBAT_FONT], [defender.get_weapon().name], [None], position)
         
         # Combat Stats
-        mt = combat_calcs.compute_damage(attacker, defender, weapon, resolve_weapon(defender), 'attack', (0, 0))
-        atk = combat_calcs.compute_damage_before_resist(attacker, defender, weapon, resolve_weapon(defender), 'attack', (0, 0))
-        res = combat_calcs.compute_resist(defender, attacker, resolve_weapon(defender), weapon, 'defense', (0, 0))
-        hit = combat_calcs.compute_hit(attacker, defender, weapon, resolve_weapon(defender), 'attack', (0, 0))
-        crit = combat_calcs.compute_crit(attacker, defender, weapon, resolve_weapon(defender), 'attack', (0, 0))
-
-        if defender.get_weapon() and \
-                combat_calcs.can_counterattack(attacker, weapon, defender, defender.get_weapon()):
-            e_mt = combat_calcs.compute_damage(defender, attacker, resolve_weapon(defender), weapon, 'defense', (0, 0))
-            e_atk = combat_calcs.compute_damage_before_resist(defender, attacker, resolve_weapon(defender), weapon, 'defense', (0, 0))
-            e_res = combat_calcs.compute_resist(attacker, defender, weapon, resolve_weapon(defender), 'attack', (0, 0))
-            e_hit = combat_calcs.compute_hit(defender, attacker, resolve_weapon(defender), weapon, 'defense', (0, 0))
-            if crit_flag:
-                e_crit = combat_calcs.compute_crit(defender, attacker, resolve_weapon(defender), weapon, 'defense', (0, 0))
-            else:
-                e_crit = 0
-        else:
-            e_mt = '--'
-            e_atk = '--'
-            e_res = '--'
-            e_hit = '--'
-            e_crit = '--'
+        mt, atk, res, hit, crit = c_mt, c_atk, c_res, c_hit, c_crit
+        e_mt, e_atk, e_res, e_hit, e_crit = c_emt, c_eatk, c_eres, c_ehit, c_ecrit
 
         stat = [attacker.get_hp()]
         e_stat = [defender.get_hp()]
@@ -764,6 +841,7 @@ class UIView():
                 return
             self.attack_info_left = left
             self.attack_info_disp = None
+            self._attack_info_custom = None
             slide.show()
         elif slide.state == 'shown' and left != self.attack_info_left and not self.attack_info_closing:
             slide.hide()
@@ -805,6 +883,44 @@ class UIView():
         if offset:
             # and are not drawn while it slides
             ANIMATION_COUNTERS.forecast_counter.restart()
+
+        if self._attack_info_custom is not None:
+            from app.engine.ui import get_runtime_viewport
+            map_x, map_y, map_w, _ = get_runtime_viewport(game).map_rect
+            disp_w = self.attack_info_disp.get_width()
+            if self.attack_info_left:
+                topleft = (map_x + 4 - offset, map_y + 4)
+            else:
+                topleft = (map_x + map_w - 4 - disp_w + offset, map_y + 4)
+            surf.blit(self.attack_info_disp, topleft)
+            slots = self._attack_info_custom.slot_rects
+            if 'attacker_weapon_icon' in slots:
+                rx, ry, _, _ = slots['attacker_weapon_icon']
+                icon = icons.get_icon(weapon)
+                if icon:
+                    icon = item_system.item_icon_mod(attacker, weapon, defender, defender.get_weapon(), icon)
+                    surf.blit(icon, (topleft[0] + rx, topleft[1] + ry))
+            if 'defender_weapon_icon' in slots and defender.get_weapon():
+                rx, ry, _, _ = slots['defender_weapon_icon']
+                eweapon = defender.get_weapon()
+                icon = icons.get_icon(eweapon)
+                if icon:
+                    icon = item_system.item_icon_mod(defender, eweapon, attacker, weapon, icon)
+                    surf.blit(icon, (topleft[0] + rx, topleft[1] + ry))
+            if not offset and skill_system.check_enemy(attacker, defender):
+                if 'attacker_adv_arrow' in slots:
+                    rx, ry, _, _ = slots['attacker_adv_arrow']
+                    self.draw_adv_arrows(surf, attacker, defender, weapon, resolve_weapon(defender), (topleft[0] + rx, topleft[1] + ry))
+                if 'defender_adv_arrow' in slots:
+                    rx, ry, _, _ = slots['defender_adv_arrow']
+                    self.draw_adv_arrows(surf, defender, attacker, resolve_weapon(defender), weapon, (topleft[0] + rx, topleft[1] + ry))
+            skill_system.test_off([], defender, resolve_weapon(defender), attacker, weapon, 'defense')
+            skill_system.test_off([], attacker, weapon, defender, resolve_weapon(defender), 'attack')
+            if has_attacker_strike_partner():
+                skill_system.test_off([], a_assist, a_assist.get_weapon(), defender, resolve_weapon(defender), 'attack')
+            if has_defender_strike_partner():
+                skill_system.test_off([], d_assist, resolve_weapon(d_assist), attacker, weapon, 'defense')
+            return surf
 
         crit_flag = DB.constants.value('crit')
         detailed_flag = cf.SETTINGS['forecast'] == 'Detailed'
@@ -980,6 +1096,7 @@ class UIView():
         return surf
 
     def create_spell_info(self, attacker, spell, defender):
+        self._spell_info_custom = None
         if defender:
             height = 2
             mt = combat_calcs.compute_damage(attacker, defender, spell, resolve_weapon(defender), 'attack', (0, 0))
@@ -991,6 +1108,21 @@ class UIView():
             crit = combat_calcs.compute_crit(attacker, defender, spell, resolve_weapon(defender), 'attack', (0, 0))
             if DB.constants.value('crit') and crit is not None:
                 height += 1
+
+            if DB.ui_screens and DB.ui_screens.find_by_target('spell_info'):
+                from app.engine.ui import DEFAULT_RENDERER, build_spell_info_context, get_runtime_viewport
+                ctx = build_spell_info_context(
+                    game, attacker, spell, defender,
+                    mt,
+                    hit if spell.hit is not None else None,
+                    crit if (DB.constants.value('crit') and crit is not None) else None,
+                )
+                rendered = DEFAULT_RENDERER.render_target(
+                    'spell_info', ctx, viewport=get_runtime_viewport(game), use_cache=False
+                )
+                if rendered is not None:
+                    self._spell_info_custom = rendered
+                    return rendered.surface
 
             bg_surf = SPRITES.get('spell_window' + str(height))
             bg_surf = image_mods.make_translucent(bg_surf, .1)
@@ -1050,6 +1182,15 @@ class UIView():
         else:
             height = 24
             mt = combat_calcs.damage(attacker, spell)
+            if DB.ui_screens and DB.ui_screens.find_by_target('spell_info'):
+                from app.engine.ui import DEFAULT_RENDERER, build_spell_info_context, get_runtime_viewport
+                ctx = build_spell_info_context(game, attacker, spell, None, mt, None, None)
+                rendered = DEFAULT_RENDERER.render_target(
+                    'spell_info', ctx, viewport=get_runtime_viewport(game), use_cache=False
+                )
+                if rendered is not None:
+                    self._spell_info_custom = rendered
+                    return rendered.surface
             if mt is not None:
                 height += 16
             real_surf = base_surf.create_base_surf((80, height), 'menu_bg_base')
@@ -1079,6 +1220,7 @@ class UIView():
 
     def prepare_spell_info(self):
         self.spell_info_disp = None
+        self._spell_info_custom = None
 
     def draw_spell_info(self, surf, attacker, spell, defender):
         # Turns on appropriate combat conditionals to get accurate stats
@@ -1091,6 +1233,26 @@ class UIView():
                 return
 
         width = self.spell_info_disp.get_width()
+        if self._spell_info_custom is not None:
+            from app.engine.ui import get_runtime_viewport
+            map_x, map_y, map_w, _ = get_runtime_viewport(game).map_rect
+            if game.cursor.position[0] > TILEX // 2 + game.camera.get_x() - 1:
+                topleft = (map_x + 4, map_y + 4)
+            else:
+                topleft = (map_x + map_w - 4 - width, map_y + 4)
+            surf.blit(self.spell_info_disp, topleft)
+            slots = self._spell_info_custom.slot_rects
+            if 'spell_icon' in slots:
+                rx, ry, _, _ = slots['spell_icon']
+                icon = icons.get_icon(spell)
+                if icon:
+                    if defender:
+                        icon = item_system.item_icon_mod(attacker, spell, defender, defender.get_weapon(), icon)
+                    surf.blit(icon, (topleft[0] + rx, topleft[1] + ry))
+            skill_system.test_off([], defender, resolve_weapon(defender), attacker, spell, 'defense')
+            skill_system.test_off([], attacker, spell, defender, resolve_weapon(defender), 'attack')
+            return surf
+
         if defender:
             unit_surf = defender.sprite.create_image('passive')
 
@@ -1171,21 +1333,80 @@ class ItemDescriptionPanel():
         self.item = item
         self.reference_item = unit.get_weapon()
         self.surf = None
+        self._custom_result = None
 
     def set_item(self, item):
         self.item = item
         self.surf = None
+        self._custom_result = None
+
+    def _get_item_desc_lines(self, available: bool, max_width: int) -> List[str]:
+        if item_system.hover_description(self.unit, self.item):
+            desc = item_system.hover_description(self.unit, self.item)
+        elif self.item.desc:
+            desc = self.item.desc
+        elif not available:
+            desc = "Cannot wield."
+        else:
+            desc = ""
+
+        desc = text_funcs.translate_and_text_evaluate(desc, unit=self.unit, self=self.item)
+        desc = desc.replace('{br}', '\n')
+        desc_font = COMBAT_FONT if COMBAT_FONT in FONT else 'text'
+        return fix_tags(self.build_lines(desc, max_width, desc_font))
 
     def create_surf(self):
+        self._custom_result = None
         width, height = 96, 56
+        weapon = item_system.is_weapon(self.unit, self.item)
+        available = item_funcs.available(self.unit, self.item)
+
+        if DB.ui_screens and DB.ui_screens.find_by_target('item_description'):
+            from app.engine.ui import DEFAULT_RENDERER, build_item_desc_context, get_runtime_viewport
+            if weapon and available:
+                damage = combat_calcs.damage(self.unit, self.item)
+                accuracy = combat_calcs.accuracy(self.unit, self.item)
+                crit = combat_calcs.crit_accuracy(self.unit, self.item)
+                avoid = combat_calcs.avoid(self.unit, self.item)
+                attack_speed = combat_calcs.attack_speed(self.unit, self.item)
+                desc_lines: List[str] = []
+            else:
+                damage = accuracy = crit = avoid = attack_speed = '--'
+                desc_lines = self._get_item_desc_lines(available, width - 8)
+            ctx = build_item_desc_context(
+                game, self.unit, self.item,
+                is_weapon=bool(weapon), available=bool(available),
+                damage=damage, accuracy=accuracy, crit=crit,
+                attack_speed=attack_speed, avoid=avoid,
+                desc_lines=desc_lines,
+            )
+
+            def _item_icon(dest, rect, _elem, _ctx):
+                icon = icons.get_icon(self.item)
+                if icon:
+                    dest.blit(icon, (rect[0], rect[1]))
+
+            def _weapon_type_icon(dest, rect, _elem, _ctx):
+                if weapon:
+                    wtype = item_system.weapon_type(self.unit, self.item)
+                    if wtype:
+                        icons.draw_weapon(dest, wtype, (rect[0], rect[1]))
+
+            rendered = DEFAULT_RENDERER.render_target(
+                'item_description', ctx,
+                viewport=get_runtime_viewport(game),
+                slot_renderers={'item_icon': _item_icon, 'weapon_type_icon': _weapon_type_icon},
+                use_cache=False,
+            )
+            if rendered is not None:
+                self._custom_result = rendered
+                return rendered.surface
+
         sub_bg_surf = base_surf.create_base_surf(width, height, 'menu_bg_base')
         bg_surf = engine.create_surface((width + 2, height + 4), transparent=True)
         bg_surf.blit(sub_bg_surf, (2, 4))
         bg_surf.blit(SPRITES.get('menu_gem_small'), (0, 0))
         bg_surf = image_mods.make_translucent(bg_surf, .1)
-        
-        weapon = item_system.is_weapon(self.unit, self.item)
-        available = item_funcs.available(self.unit, self.item)
 
         if weapon and available:
             top = 4
@@ -1223,23 +1444,8 @@ class ItemDescriptionPanel():
                 FONT[f'{COMBAT_FONT}-blue'].blit('--', bg_surf, (left + width//2 - 16//2 + affin_width + 8, top + 4))
 
         else:
-            if item_system.hover_description(self.unit, self.item):
-                desc = item_system.hover_description(self.unit, self.item)
-            elif self.item.desc:
-                desc = self.item.desc
-            elif not available:
-                desc = "Cannot wield."
-            else:
-                desc = ""
-
-            desc = text_funcs.translate_and_text_evaluate(
-                        desc,
-                        unit=self.unit,
-                        self=self.item)
-            desc = desc.replace('{br}', '\n')
             desc_font = COMBAT_FONT if COMBAT_FONT in FONT else 'text'
-            lines = self.build_lines(desc, width - 8, desc_font)
-            lines = fix_tags(lines)
+            lines = self._get_item_desc_lines(available, width - 8)
             for idx, line in enumerate(lines):
                 render_text(bg_surf, [desc_font], [line], [None], (4 + 2, 8 + idx * 16))
 
@@ -1321,6 +1527,40 @@ class ItemDescriptionPanel():
             self.surf = self.create_surf()
         
         cursor_left = False
+        if self._custom_result is not None:
+            from app.engine.ui import get_runtime_viewport
+            map_x, map_y, map_w, map_h = get_runtime_viewport(game).map_rect
+            if game.cursor.position[0] > TILEX // 2 + game.camera.get_x():
+                topleft = (map_x + map_w - 8 - self.surf.get_width(), map_y + map_h - 8 - self.surf.get_height())
+            else:
+                cursor_left = True
+                topleft = (map_x + 8, map_y + map_h - 8 - self.surf.get_height())
+            slots = self._custom_result.slot_rects
+            if 'unit_portrait' not in slots:
+                width = 96
+                height = max(1, topleft[1] + 4)
+                portrait = icons.get_portrait_with_size(self.unit, width, height)
+                if portrait:
+                    if cursor_left:
+                        portrait = engine.flip_horiz(portrait)
+                    surf.blit(portrait, (topleft[0] + 2 + (width - portrait.get_width()) // 2,
+                                         height - portrait.get_height()))
+            surf.blit(self.surf, topleft)
+            if 'unit_portrait' in slots:
+                rx, ry, rw, rh = slots['unit_portrait']
+                portrait = icons.get_portrait_with_size(self.unit, max(1, rw), max(1, rh))
+                if portrait:
+                    if cursor_left:
+                        portrait = engine.flip_horiz(portrait)
+                    surf.blit(portrait, (topleft[0] + rx + (rw - portrait.get_width()) // 2,
+                                         topleft[1] + ry + (rh - portrait.get_height())))
+            if 'item_deltas' in slots:
+                rx, ry, rw, rh = slots['item_deltas']
+                delta_surf = engine.create_surface((max(98, rw), max(60, rh)), transparent=True)
+                self._draw_item_delta_info(delta_surf)
+                surf.blit(delta_surf, (topleft[0] + rx, topleft[1] + ry))
+            return surf
+
         if game.cursor.position[0] > TILEX // 2 + game.camera.get_x():
             topleft = (WINWIDTH - 8 - self.surf.get_width(), WINHEIGHT - 8 - self.surf.get_height())
         else:

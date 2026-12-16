@@ -22,8 +22,8 @@ class SpecialSprite(object):
 
     @property
     def image(self):
-        if not self.converted:
-            self._image = self._image.convert_alpha()
+        if not self.converted and engine.has_display():
+            self._image = engine.convert_alpha_surface(self._image)
             self.converted = True
         return self._image
 

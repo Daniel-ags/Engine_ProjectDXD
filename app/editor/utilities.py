@@ -307,3 +307,15 @@ def human_readable(convert_dict) -> dict:
         (QtGui.QColor(k).red(), QtGui.QColor(k).green(), QtGui.QColor(k).blue()):
         (QtGui.QColor(v).red(), QtGui.QColor(v).green(), QtGui.QColor(v).blue())
         for k, v in convert_dict.items()}
+
+def surface_to_pixmap(surf) -> QtGui.QPixmap:
+    """Convert a pygame Surface into an independent QPixmap without requiring an active display."""
+    from app.engine import engine
+    if surf is None:
+        return QtGui.QPixmap()
+    width, height = surf.get_size()
+    if width <= 0 or height <= 0:
+        return QtGui.QPixmap()
+    raw = engine.surf_to_raw(surf, 'RGBA')
+    img = QtGui.QImage(raw, width, height, width * 4, QtGui.QImage.Format_RGBA8888)
+    return QtGui.QPixmap.fromImage(img)

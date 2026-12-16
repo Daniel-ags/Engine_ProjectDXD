@@ -38,7 +38,7 @@ def get_icon_by_name(name: str) -> Optional[engine.Surface]:
         image.image = engine.image_load(image.full_path)
     x, y = index
     image = engine.subsurface(image.image, (x * 16, y * 16, 16, 16))
-    image = image.convert()
+    image = engine.convert_surface(image)
     engine.set_colorkey(image, COLORKEY, rleaccel=True)
     return image
 
@@ -49,7 +49,7 @@ def get_icon_by_nid(nid: str, x: int, y: int) -> Optional[engine.Surface]:
     if not image.image:
         image.image = engine.image_load(image.full_path)
     image = engine.subsurface(image.image, (x * 16, y * 16, 16, 16))
-    image = image.convert()
+    image = engine.convert_surface(image)
     engine.set_colorkey(image, COLORKEY, rleaccel=True)
     return image
 
@@ -64,7 +64,7 @@ def get_icon(item: Optional[HasIcon]) -> Optional[engine.Surface]:
     if not image.image:
         image.image = engine.image_load(image.full_path)
     image = engine.subsurface(image.image, (item.icon_index[0] * 16, item.icon_index[1] * 16, 16, 16))
-    image = image.convert()
+    image = engine.convert_surface(image)
     engine.set_colorkey(image, COLORKEY, rleaccel=True)
     return image
 
@@ -125,11 +125,11 @@ def draw_weapon(surf: engine.Surface, weapon_type: str, topleft: Tuple[int, int]
     if not image.image:
         image.image = engine.image_load(image.full_path)
     image = engine.subsurface(image.image, (w_type_obj.icon_index[0] * 16, w_type_obj.icon_index[1] * 16, 16, 16))
-    image = image.convert()
+    image = engine.convert_surface(image)
     engine.set_colorkey(image, COLORKEY, rleaccel=True)
 
     if gray:
-        image = image_mods.make_gray(image.convert_alpha())
+        image = image_mods.make_gray(engine.convert_alpha_surface(image))
 
     surf.blit(image, topleft)
     return surf
@@ -142,7 +142,7 @@ def draw_faction(surf: engine.Surface, faction: factions.Faction, topleft: Tuple
     if not image.image:
         image.image = engine.image_load(image.full_path)
     image = engine.subsurface(image.image, (faction.icon_index[0] * 32, faction.icon_index[1] * 32, 32, 32))
-    image = image.convert()
+    image = engine.convert_surface(image)
     engine.set_colorkey(image, COLORKEY, rleaccel=True)
 
     surf.blit(image, topleft)
@@ -165,7 +165,7 @@ def get_portrait(unit: unit.UnitObject | units.UnitPrefab) -> Tuple[Optional[eng
         image = engine.subsurface(image.image, (klass.icon_index[0] * 80, klass.icon_index[1] * 72, 80, 72))
         offset = (0, 0)
 
-    image = image.convert()
+    image = engine.convert_surface(image)
     engine.set_colorkey(image, COLORKEY, rleaccel=True)
 
     return image, offset
@@ -177,7 +177,7 @@ def get_portrait_from_nid(portrait_nid: str) -> Tuple[Optional[engine.Surface], 
         if not image.image:
             image.image = engine.image_load(image.full_path)
         image = engine.subsurface(image.image, image.get_face_frame())
-        image = image.convert()
+        image = engine.convert_surface(image)
         engine.set_colorkey(image, COLORKEY, rleaccel=True)
     else:
         offset = (0, 0)
@@ -212,7 +212,7 @@ def get_chibi(portrait: PortraitPrefabs) -> engine.Surface:
     if not portrait.image:
         portrait.image = engine.image_load(portrait.full_path)
     image = engine.subsurface(portrait.image, portrait.get_minimug())
-    image = image.convert()
+    image = engine.convert_surface(image)
     engine.set_colorkey(image, COLORKEY, rleaccel=True)
     return image
 

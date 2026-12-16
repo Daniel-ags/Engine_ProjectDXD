@@ -260,6 +260,10 @@ class MainLoop():
                     # print("States:\t\t\t", game.state.state)
                 self.update_ms = (time.perf_counter() - updates_start) * 1000 / num_updates
 
+                if game.active_ui_huds and self.surf is not None:
+                    from app.engine.ui.hud import draw_persistent_huds
+                    draw_persistent_huds(self.surf, game)
+
                 if cf.SETTINGS['display_fps']:
                     draw_fps(self.surf, self.fps_records)
                 if self.game_speed > 1:
