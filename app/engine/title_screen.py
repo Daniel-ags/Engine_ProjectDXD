@@ -376,9 +376,10 @@ class TitleModeState(State):
         self.permadeath_choice: bool = True
         self.growths_choice: bool = True
 
-        label_x = max(142, WINWIDTH // 2 - 32)
+        label_x = max(142, WINWIDTH // 2 + 4)
         label_w = WINWIDTH - label_x - 16
         self.label_x = label_x
+        self.label_y = (WINHEIGHT - 88) // 2
         self.label = base_surf.create_base_surf(label_w, 88)
         shimmer = SPRITES.get('menu_shimmer2')
         self.label.blit(shimmer, (label_w - 1 - shimmer.get_width(), 83 - shimmer.get_height()))
@@ -438,7 +439,7 @@ class TitleModeState(State):
             desc_font = 'ui_choice' if 'ui_choice' in FONT else 'text'
             desc_color = FONT[desc_font].default_color if desc_font in FONT and FONT[desc_font].default_color else 'white'
             self.dialog = dialog.Dialog(text, num_lines=4, draw_cursor=False, font_type=desc_font, font_color=desc_color)
-            self.dialog.position = (self.label_x - 2, 34)
+            self.dialog.position = (self.label_x - 2, getattr(self, 'label_y', 36) - 2)
             self.dialog.text_width = self.label.get_width() - 12
             self.dialog.reformat()
 
@@ -525,7 +526,7 @@ class TitleModeState(State):
             self.particles.update()
             self.particles.draw(surf)
         if self.label:
-            surf.blit(self.label, (self.label_x, 36))
+            surf.blit(self.label, (self.label_x, getattr(self, 'label_y', 36)))
         if self.dialog:
             self.dialog.draw(surf)
         if self.menu:

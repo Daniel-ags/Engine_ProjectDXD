@@ -172,10 +172,34 @@ class PromotionChoiceState(State):
             font_color=promo_font_color,
             draw_cursor=False,
         )
-        d.position = (6, 112)
+        d.position = (6, WINHEIGHT - 48)
         d.text_width = WINWIDTH - 28
         d.width = d.text_width + 16
         return d
+
+    def _get_promo_desc_bg(self, target_w=None):
+        """Return promotion_description scaled cleanly via 3-slice to target_w."""
+        orig = SPRITES.get('promotion_description')
+        if not orig:
+            return None
+        w = target_w if target_w is not None else (WINWIDTH - 12)
+        if orig.get_width() == w:
+            return orig
+        cache = getattr(self, '_promo_desc_bg_cache', None)
+        if cache is not None and cache.get_width() == w:
+            return cache
+        ow, oh = orig.get_width(), orig.get_height()
+        border = min(16, ow // 3)
+        if w <= border * 2:
+            out = engine.transform_scale(orig, (max(1, w), oh))
+        else:
+            out = engine.create_surface((w, oh), transparent=True)
+            out.blit(engine.subsurface(orig, (0, 0, border, oh)), (0, 0))
+            out.blit(engine.subsurface(orig, (ow - border, 0, border, oh)), (w - border, 0))
+            mid = engine.subsurface(orig, (border, 0, ow - 2 * border, oh))
+            out.blit(engine.transform_scale(mid, (w - 2 * border, oh)), (border, 0))
+        self._promo_desc_bg_cache = out
+        return out
 
     def _create_name_card(self, klass_name):
         title_w = get_font(PROMO_FONT, 'text').width(klass_name)
@@ -225,9 +249,12 @@ class PromotionChoiceState(State):
 
         return card_surf, card_w, card_h
 
-    def _draw_stat_bonuses(self, surf, klass):
-        box_x, box_y = 6, 112
-        box_w = 228
+    def _draw_stat_bonuses(self, surf, klass, box_rect=None):
+        if box_rect is not None:
+            box_x, box_y, box_w = box_rect
+        else:
+            box_x, box_y = 6, WINHEIGHT - 48
+            box_w = WINWIDTH - 12
         bonus_list = []
 
         # Inicialização explícita para satisfazer o PyLance
@@ -285,7 +312,7 @@ class PromotionChoiceState(State):
         promo_font = get_font(PROMO_FONT, 'text')
         text_h = promo_font.height
         card_h = text_h + 8  # 16 + 8 = 24px (altura ideal)
-        card_y = 93
+        card_y = box_y - 19
 
         # Bordas laterais de 4px e envelope do ornate
         pad = 4
@@ -332,8 +359,8 @@ class PromotionChoiceState(State):
         if num_stats == 1:
             centers = [box_center]
         else:
-            # Passo fixo de 24px para 9 atributos (máximo proveito dos 228px com 18px de margem em ambos os lados)
-            step = min(32, (box_w - 36) // (num_stats - 1))
+            # Passo proporcional para distribuir uniformemente os atributos dentro de box_w
+            step = min(36, max(18, (box_w - 36) // (num_stats - 1)))
             total_span = (num_stats - 1) * step
             left_center = box_center - total_span // 2
             centers = [left_center + i * step for i in range(num_stats)]
@@ -364,9 +391,8 @@ class PromotionChoiceState(State):
         icon_pitch = 18
         total_content_w = total_icons * icon_pitch - 2 if total_icons > 0 else get_font(PROMO_FONT, 'text').width("---")
 
-        # Sincroniza a mira do cursor R com os cards
-        box_x = 6
-        box_y = 42  # 44 -> 42
+        # Sincroniza a mira do cursor R com os cards (respeitando slot customizado se houver)
+        box_x, box_y = getattr(self, '_skill_card_origin', (6, 42))
         start_x = box_x + (card_w - total_content_w) // 2
         icons_y = box_y + 18
 
@@ -588,7 +614,9 @@ class PromotionChoiceState(State):
                     self.menu.draw(dest)
 
             def _description(dest, rect, _elem, _ctx):
-                dest.blit(SPRITES.get('promotion_description'), (rect[0], rect[1]))
+                desc_bg = self._get_promo_desc_bg(rect[2])
+                if desc_bg:
+                    dest.blit(desc_bg, (rect[0], rect[1]))
                 if getattr(self, 'current_desc', None) is not None:
                     if hasattr(self.current_desc, 'topleft'):
                         self.current_desc.topleft = (rect[0] + 6, rect[1] + 6)
@@ -608,11 +636,7 @@ class PromotionChoiceState(State):
 
             def _stat_bonuses(dest, rect, _elem, _ctx):
                 if klass is not None:
-                    tmp = engine.create_surface((max(WINWIDTH, 240), max(WINHEIGHT, 160)), transparent=True)
-                    self._draw_stat_bonuses(tmp, klass)
-                    cw = min(228, tmp.get_width() - 6)
-                    ch = min(44, tmp.get_height() - 112)
-                    dest.blit(engine.subsurface(tmp, (6, 112, cw, ch)), (rect[0], rect[1]))
+                    self._draw_stat_bonuses(dest, klass, box_rect=(rect[0], rect[1], rect[2]))
 
             def _inspector(dest, _rect, _elem, _ctx):
                 if getattr(self, 'inspector', None) is not None:
@@ -648,6 +672,11 @@ class PromotionChoiceState(State):
                 if getattr(self, 'menu', None) is not None and 'class_menu' in rendered.slot_rects:
                     rx, ry, _, _ = rendered.slot_rects['class_menu']
                     self.menu.topleft = (sx + rx, sy + ry)
+                if 'skill_card' in rendered.slot_rects:
+                    srx, sry, _, _ = rendered.slot_rects['skill_card']
+                    self._skill_card_origin = (sx + srx, sy + sry)
+                else:
+                    self._skill_card_origin = (6, 42)
                 if getattr(self, 'inspector', None) is not None and 'inspector' not in rendered.slot_rects:
                     self.inspector.draw(surf)
                 if getattr(self, 'confirming', False) and getattr(self, 'confirm_bg', None) is not None and 'confirm_dialog' not in rendered.slot_rects:
@@ -655,10 +684,11 @@ class PromotionChoiceState(State):
                 return surf
 
         # ---------------------------------------------------------------------
-        # Plataforma Dupla Melee Estática
+        # Plataforma Dupla Melee Estática (alinhada ao rodapé e ao BattleAnimation)
         # ---------------------------------------------------------------------
-        platform_y = 124 - self.right_platform.get_height()
-        right_plat_x = WINWIDTH - self.right_platform.get_width() + 24
+        box_y = WINHEIGHT - 48
+        platform_y = box_y + 12 - self.right_platform.get_height()
+        right_plat_x = (WINWIDTH - 240) // 2 + 240 - self.right_platform.get_width() + 24
         left_plat_x = right_plat_x - self.left_platform.get_width()
 
         surf.blit(self.left_platform, (left_plat_x, platform_y))
@@ -674,6 +704,7 @@ class PromotionChoiceState(State):
         # ---------------------------------------------------------------------
         # Renderização Específica de Cada Tela
         # ---------------------------------------------------------------------
+        desc_bg = self._get_promo_desc_bg()
         if not self.in_details:
             # TELA 1: Seleção de Classe
             if getattr(self, 'header_surf', None):
@@ -682,7 +713,8 @@ class PromotionChoiceState(State):
             if self.menu:
                 self.menu.draw(surf)
 
-            surf.blit(SPRITES.get('promotion_description'), (6, 112))
+            if desc_bg:
+                surf.blit(desc_bg, (6, box_y))
             if self.current_desc:
                 self.current_desc.draw(surf)
         else:
@@ -699,11 +731,12 @@ class PromotionChoiceState(State):
             if self.skill_cards:
                 card_surf, card_w, card_h = self.skill_cards[current_idx]
                 box_x = 6
-                box_y = 38
-                surf.blit(card_surf, (box_x - 2, box_y - 4))
+                box_y_card = 38
+                surf.blit(card_surf, (box_x - 2, box_y_card - 4))
 
             # 3. Rodapé populado com os Status Bônus
-            surf.blit(SPRITES.get('promotion_description'), (6, 112))
+            if desc_bg:
+                surf.blit(desc_bg, (6, box_y))
             klass = DB.classes.get(self.class_options[current_idx])
             self._draw_stat_bonuses(surf, klass)
 

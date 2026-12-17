@@ -185,6 +185,14 @@ class ScrollArrow():
         self.arrow_counter = counters.arrow_counter(offset)
         self.offset = []
 
+    @property
+    def topleft(self):
+        return (self.x, self.y)
+
+    @topleft.setter
+    def topleft(self, pos):
+        self.x, self.y = pos
+
     def pulse(self):
         self.arrow_counter.pulse()
         self.offset = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 3, 3, 3, 3, 2, 2, 2, 1, 1]

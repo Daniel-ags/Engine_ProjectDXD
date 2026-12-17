@@ -321,6 +321,130 @@ def build_stat_rows(unit: Any, stat_nids: Sequence[str], growths: bool = False, 
     return rows
 
 
+def build_equipment_rows(unit: Any) -> List[Dict[str, Any]]:
+    """Build declarative item/equipment rows for Info Menu Equipment pages."""
+    if unit is None:
+        return []
+    rows: List[Dict[str, Any]] = []
+    weapon = unit.get_weapon() if hasattr(unit, 'get_weapon') else None
+    accessory = unit.get_accessory() if hasattr(unit, 'get_accessory') else None
+    items_src = []
+    if hasattr(unit, 'nonaccessories') or hasattr(unit, 'accessories'):
+        items_src.extend(list(getattr(unit, 'nonaccessories', []) or []))
+        items_src.extend(list(getattr(unit, 'accessories', []) or []))
+    else:
+        items_src.extend(list(getattr(unit, 'items', []) or []))
+
+    for item in items_src:
+        if item is None:
+            continue
+        is_eq = (item is weapon) or (item is accessory)
+        if not is_eq and getattr(item, 'multi_item', False):
+            subs = getattr(item, 'subitems', ()) or ()
+            is_eq = any(s is weapon or s is accessory for s in subs)
+        uses_str = '--/--'
+        data = getattr(item, 'data', None)
+        if isinstance(data, dict) and 'uses' in data and 'starting_uses' in data:
+            uses_str = f"{data['uses']}/{data['starting_uses']}"
+        elif isinstance(data, dict) and 'c_uses' in data and 'starting_c_uses' in data:
+            uses_str = f"{data['c_uses']}/{data['starting_c_uses']}"
+        elif hasattr(item, 'components') and 'uses' in item.components:
+            try:
+                u_val = item.components.get('uses').value
+                uses_str = f'{u_val}/{u_val}'
+            except Exception:
+                pass
+        uid_key = getattr(item, 'uid', None)
+        help_token = f'__item_help__:{uid_key}' if uid_key is not None else (getattr(item, 'desc', '') or getattr(item, 'name', ''))
+        rows.append({
+            'item': item,
+            'nid': getattr(item, 'nid', ''),
+            'name': getattr(item, 'name', ''),
+            'uses_text': uses_str,
+            'equipped': is_eq,
+            'color': '',
+            'desc': getattr(item, 'desc', '') or getattr(item, 'name', ''),
+            'help_token': help_token,
+        })
+    return rows
+
+
+def build_wexp_rows(unit: Any, db: Database = DB) -> List[Dict[str, Any]]:
+    """Build declarative weapon rank mastery rows for Info Menu Weapon/Supports pages."""
+    if unit is None:
+        return []
+    wexp_map = getattr(unit, 'wexp', None)
+    if not isinstance(wexp_map, dict):
+        return []
+    try:
+        visible_wtypes = set(db.weapons.get_visible_weapon_types())
+    except Exception:
+        visible_wtypes = set(db.weapons.keys()) if db.weapons else set()
+    rows: List[Dict[str, Any]] = []
+    for w_nid, value in wexp_map.items():
+        if value <= 0:
+            continue
+        if visible_wtypes and w_nid not in visible_wtypes:
+            continue
+        w_prefab = db.weapons.get(w_nid) if db.weapons else None
+        rank_obj = db.weapon_ranks.get_rank_from_wexp(value) if hasattr(db, 'weapon_ranks') else None
+        next_obj = db.weapon_ranks.get_next_rank_from_wexp(value) if hasattr(db, 'weapon_ranks') else None
+        if not rank_obj:
+            prog = 0.0
+            rank_nid = '-'
+        elif not next_obj:
+            prog = 1.0
+            rank_nid = rank_obj.nid
+        else:
+            span = max(1, next_obj.requirement - rank_obj.requirement)
+            prog = float(max(0.0, min(1.0, (value - rank_obj.requirement) / span)))
+            rank_nid = rank_obj.nid
+        w_name = w_prefab.name if w_prefab is not None else str(w_nid)
+        rows.append({
+            'weapon': w_nid,
+            'weapon_obj': w_prefab,
+            'name': w_name,
+            'rank': rank_nid,
+            'wexp': int(value),
+            'progress': prog,
+            'progress_pct': int(round(prog * 100)),
+            'desc': f'{w_name} mastery level: {int(value)}',
+        })
+    return rows
+
+
+def build_support_rows(game_obj: Any, unit: Any, db: Database = DB) -> List[Dict[str, Any]]:
+    """Build declarative unlocked support partner rows."""
+    if game_obj is None or unit is None:
+        return []
+    gvars = getattr(game_obj, 'game_vars', None)
+    if not (gvars and gvars.get('_supports')):
+        return []
+    supports = getattr(game_obj, 'supports', None)
+    if supports is None:
+        return []
+    rows: List[Dict[str, Any]] = []
+    for pair in supports.get_pairs(unit.nid):
+        if not pair.unlocked_ranks:
+            continue
+        other_nid = pair.unit2 if pair.unit1 == unit.nid else pair.unit1
+        other = game_obj.get_unit(other_nid) if hasattr(game_obj, 'get_unit') else None
+        if other is None:
+            continue
+        aff = db.affinities.get(getattr(other, 'affinity', None)) if db.affinities else None
+        aff_desc = getattr(aff, 'desc', '') if aff is not None else ''
+        rows.append({
+            'partner_nid': other.nid,
+            'partner_name': other.name,
+            'affinity': aff,
+            'affinity_desc': aff_desc or other.name,
+            'rank': pair.unlocked_ranks[-1],
+        })
+        if len(rows) >= 6:
+            break
+    return rows
+
+
 def build_info_menu_context(
     game_obj: Any,
     unit: Any,
@@ -337,10 +461,42 @@ def build_info_menu_context(
     personal_skills: Sequence[Any] = (),
     status_skills: Sequence[Any] = (),
     max_skills: Optional[int] = None,
+    equipment_rows: Optional[Sequence[Dict[str, Any]]] = None,
+    combat_stats: Optional[Dict[str, Any]] = None,
+    wexp_rows: Optional[Sequence[Dict[str, Any]]] = None,
+    support_rows: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> UIContext:
     base = build_unit_info_context(game_obj, unit)
     ordered_stats = list(left_stats) + list(right_stats)
     eff_max_skills = int(max_skills if max_skills is not None else (_const_value('max_skills') or 12))
+    klass = base.local_args.get('klass')
+    class_desc = getattr(klass, 'desc', '') if klass is not None else ''
+    lv_desc = 'Level_desc'
+    exp_desc = 'Exp_desc'
+    hp_desc = 'HP_desc'
+    atk_desc, hit_desc, crit_desc, avoid_desc, as_desc, rng_desc = (
+        'Atk_desc', 'Hit_desc', 'Crit_desc', 'Avoid_desc', 'AS_desc', 'Rng_desc'
+    )
+    if unit is not None:
+        try:
+            from app.engine import text_funcs
+            if class_desc:
+                class_desc = text_funcs.translate_and_text_evaluate(class_desc, self=klass, unit=unit)
+            lv_desc = text_funcs.translate_and_text_evaluate('Level_desc', unit=unit)
+            exp_desc = text_funcs.translate_and_text_evaluate('Exp_desc', unit=unit)
+            hp_desc = text_funcs.translate_and_text_evaluate('HP_desc', unit=unit)
+            atk_desc = text_funcs.translate_and_text_evaluate('Atk_desc', unit=unit)
+            hit_desc = text_funcs.translate_and_text_evaluate('Hit_desc', unit=unit)
+            crit_desc = text_funcs.translate_and_text_evaluate('Crit_desc', unit=unit)
+            avoid_desc = text_funcs.translate_and_text_evaluate('Avoid_desc', unit=unit)
+            as_desc = text_funcs.translate_and_text_evaluate('AS_desc', unit=unit)
+            rng_desc = text_funcs.translate_and_text_evaluate('Rng_desc', unit=unit)
+        except Exception:
+            pass
+    cstats = dict(combat_stats or {})
+    eq_rows = list(equipment_rows) if equipment_rows is not None else build_equipment_rows(unit)
+    wx_rows = list(wexp_rows) if wexp_rows is not None else build_wexp_rows(unit)
+    sp_rows = list(support_rows) if support_rows is not None else build_support_rows(game_obj, unit)
     base.local_args.update({
         'page_id': page_id,
         'page_title': page_title,
@@ -351,12 +507,31 @@ def build_info_menu_context(
         'left_stats': build_stat_rows(unit, left_stats, growths=growth_flag),
         'right_stats': build_stat_rows(unit, right_stats, growths=growth_flag),
         'stat_rows': build_stat_rows(unit, ordered_stats, growths=growth_flag),
+        'equipment_rows': eq_rows,
+        'wexp_rows': wx_rows,
+        'support_rows': sp_rows,
+        'combat_atk': str(cstats.get('atk', '--')),
+        'combat_hit': str(cstats.get('hit', '--')),
+        'combat_crit': str(cstats.get('crit', '--')),
+        'combat_avoid': str(cstats.get('avoid', '--')),
+        'combat_as': str(cstats.get('attack_speed', '--')),
+        'combat_rng': str(cstats.get('rng', '--')),
+        'atk_desc': atk_desc,
+        'hit_desc': hit_desc,
+        'crit_desc': crit_desc,
+        'avoid_desc': avoid_desc,
+        'as_desc': as_desc,
+        'rng_desc': rng_desc,
         'unique_skills': list(unique_skills),
         'class_skills': list(class_skills),
         'personal_skills': list(personal_skills)[:eff_max_skills],
         'status_skills': list(status_skills),
         'items': list(getattr(unit, 'items', []) or []) if unit is not None else [],
         'unit_desc': getattr(unit, 'desc', '') if unit is not None else '',
+        'class_desc': class_desc,
+        'lv_desc': lv_desc,
+        'exp_desc': exp_desc,
+        'hp_desc': hp_desc,
         'max_skills': eff_max_skills,
         'has_notes': bool(_const_value('unit_notes') and unit is not None and getattr(unit, 'notes', None)),
     })

@@ -348,6 +348,409 @@ class UIEditorTests(unittest.TestCase):
         RESOURCES.load(str(proj), CURRENT_SERIALIZATION_VERSION, specific=['custom_sprites'])
         self.assertIn('ui_crest', RESOURCES.custom_sprites)
 
+    def test_visual_preserving_anchor_conversion(self):
+        dlg = UIScreenDatabase.edit(None)
+        self.addCleanup(dlg.close)
+        tab = dlg.tab
+        props = tab.right_frame
+
+        screen = UIScreenPrefab(
+            nid='anchor_test',
+            width=200,
+            height=100,
+            elements=[TextElement(nid='lbl', h_align='left', v_align='top', x=30, y=20, width=40, height=16)],
+        )
+        DB.ui_screens.append(screen)
+        props.set_current(screen)
+        props._on_canvas_selected('lbl')
+
+        before_rect = props.canvas.last_result.layout.rect_in_viewport('lbl')
+        self.assertIsNotNone(before_rect)
+
+        # Switching anchor to right/bottom, center/center, and stretch/stretch must keep exact visual pixel rect
+        for new_h, new_v in (('right', 'bottom'), ('center', 'center'), ('stretch', 'stretch'), ('left', 'top')):
+            props.inspector._on_el_anchor_changed(new_h, new_v)
+            after_rect = props.canvas.last_result.layout.rect_in_viewport('lbl')
+            self.assertEqual(before_rect, after_rect, msg=f'Anchor ({new_h}, {new_v}) teleported element')
+
+    def test_layers_reparent_and_wrap_in_group_undo(self):
+        from app.data.database.ui_screens import GroupElement
+        dlg = UIScreenDatabase.edit(None)
+        self.addCleanup(dlg.close)
+        tab = dlg.tab
+        props = tab.right_frame
+
+        screen = UIScreenPrefab(
+            nid='layer_test',
+            elements=[
+                TextElement(nid='t1'),
+                GroupElement(nid='grp'),
+                TextElement(nid='t2'),
+            ],
+        )
+        DB.ui_screens.append(screen)
+        HISTORY.commit()
+        tab.tree_list.reset(DB.ui_screens.keys(), DB.ui_screens.categories)
+        tab.on_select('layer_test')
+
+        # Reparenting into a leaf (non-container) must be rejected safely
+        props._reparent_element('t2', 't1', 0)
+        self.assertEqual(['t1', 'grp', 't2'], [e.nid for e in screen.elements])
+
+        # Reparenting t2 inside grp succeeds and is undoable
+        props._reparent_element('t2', 'grp', 0)
+        self.assertEqual(['t1', 'grp'], [e.nid for e in screen.elements])
+        self.assertEqual(['t2'], [c.nid for c in screen.find_element('grp').children])
+
+        # Wrap t1 in a Group container
+        props._on_canvas_selected('t1')
+        props._wrap_in_group()
+        self.assertEqual('group', screen.elements[0].element_type)
+        self.assertEqual(['t1'], [c.nid for c in screen.elements[0].children])
+
+        HISTORY.undo()
+        self.assertEqual('t1', DB.ui_screens.get('layer_test').elements[0].nid)
+
+    def test_template_browser_and_variable_picker_context(self):
+        from app.editor.ui_editor.template_dialog import TemplateBrowserDialog
+        from app.editor.ui_editor.ui_widgets import collect_context_variables
+        from app.editor.ui_editor import ui_assets
+
+        dlg = TemplateBrowserDialog()
+        self.addCleanup(dlg.close)
+        # Every preset in BUILTIN_PRESETS must appear in All Templates
+        self.assertEqual(len(BUILTIN_PRESETS), dlg.tpl_list.count())
+
+        vars_list = collect_context_variables(lambda: ui_assets.build_mock_context(DB))
+        var_names = {v[0] for v in vars_list}
+        self.assertIn('unit_display_name', var_names)
+        self.assertIn('current_hp', var_names)
+        self.assertIn('max_hp', var_names)
+
+    def test_info_page_preview_in_shell(self):
+        from app.data.database.ui_presets import create_info_menu_shell_preset, create_info_page_stats_preset
+        shell = create_info_menu_shell_preset()
+        page = create_info_page_stats_preset()
+        DB.ui_screens.append(shell)
+        DB.ui_screens.append(page)
+        HISTORY.clear()
+        before_shell = saved(shell)
+        before_page = saved(page)
+
+        dlg = UIScreenDatabase.edit(None)
+        self.addCleanup(dlg.close)
+        props = dlg.tab.right_frame
+        props.set_current(page)
+
+        self.assertIs(props.canvas.preview_shell, shell)
+        self.assertFalse(props.canvas._shell_pixmap.isNull())
+        self.assertEqual(before_shell, saved(shell))
+        self.assertEqual(before_page, saved(page))
+        self.assertEqual(0, len(HISTORY._undo))
+
+    def test_lt_toolbar_tabs_export_and_state_round_trip(self):
+        from PyQt5.QtWidgets import QToolBar
+        from app import dark_theme
+        from app.editor.ui_editor.ui_widgets import lt_icon
+
+        screen = UIScreenPrefab(
+            nid='lt_conventions',
+            elements=[TextElement(nid='title', text='Hello')],
+        )
+        DB.ui_screens.append(screen)
+        HISTORY.clear()
+        before = saved(screen)
+
+        dlg = UIScreenDatabase.edit(None)
+        self.addCleanup(dlg.close)
+        props = dlg.tab.right_frame
+        props.set_current(screen)
+
+        # Native LT QToolBar is present and icons load cleanly
+        self.assertIsInstance(props.toolbar, QToolBar)
+        self.assertFalse(lt_icon('export_as_png').isNull())
+
+        # Switching across all Screen and Element inspector tabs must never mutate DB/HISTORY
+        for idx in range(props.inspector.scr_tabs.count()):
+            props.inspector.scr_tabs.setCurrentIndex(idx)
+        props._on_canvas_selected('title')
+        for idx in range(props.inspector.el_tabs.count()):
+            props.inspector.el_tabs.setCurrentIndex(idx)
+
+        self.assertEqual(before, saved(screen))
+        self.assertEqual(0, len(HISTORY._undo))
+
+        # Splitter state save/restore handles both inner_splitter and right_splitter
+        state = props.save_state()
+        self.assertEqual(2, len(state))
+        props.restore_state(state)
+
+        # Export Preview as PNG writes a valid PNG file
+        with tempfile.TemporaryDirectory() as td:
+            out_png = os.path.join(td, 'preview.png')
+            self.assertTrue(props.export_preview_as_png(out_png))
+            self.assertTrue(os.path.isfile(out_png))
+            self.assertGreater(os.path.getsize(out_png), 0)
+
+        # Light theme palette switches lt_icon cleanly without errors
+        prev_palette = self.app.palette()
+        try:
+            dark_theme.set(self.app, dark_theme.ThemeType.Light)
+            self.assertFalse(lt_icon('plus').isNull())
+        finally:
+            self.app.setPalette(prev_palette)
+
+    def test_hidden_slot_warning_and_selection_preserved_on_reset(self):
+        from app.data.database.ui_presets import create_info_menu_shell_preset, create_info_page_stats_preset
+
+        shell = create_info_menu_shell_preset()
+        page = create_info_page_stats_preset()
+        DB.ui_screens.append(shell)
+        DB.ui_screens.append(page)
+        HISTORY.commit()
+
+        dlg = UIScreenDatabase.edit(None)
+        self.addCleanup(dlg.close)
+        tab = dlg.tab
+        props = tab.right_frame
+        tab.tree_list.reset(DB.ui_screens.keys(), DB.ui_screens.categories)
+        tab.on_select(shell.nid)
+
+        # Initially all slots are visible -> warning banner hidden
+        self.assertTrue(props.warning_bar.isHidden())
+
+        # Hide page_content slot -> warning banner appears on shell
+        pc = shell.find_element('page_content')
+        self.assertIsNotNone(pc)
+        props._on_canvas_selected('page_content')
+        pc.visible = False
+        props._commit('Hide page_content')
+        props.set_current(shell)
+        self.assertFalse(props.warning_bar.isHidden())
+        self.assertIn('page_content', props.warning_label.text())
+
+        # Resetting tab on the same screen must preserve the active element selection
+        tab.reset()
+        self.assertEqual('page_content', props.selected_nid)
+
+        # Switching to info_page_stats must warn about hidden page_content in shell
+        # AND still compute the page_content preview offset (not falling back to 0, 0)
+        tab.on_select(page.nid)
+        self.assertFalse(props.warning_bar.isHidden())
+        self.assertIn('page_content', props.warning_label.text())
+        self.assertGreater(props.canvas._page_offset[0], 0)
+
+        # One-click fix unhides page_content in shell and clears warning
+        props._fix_hidden_slots()
+        self.assertTrue(shell.find_element('page_content').visible)
+        self.assertTrue(props.warning_bar.isHidden())
+
+        # Undo reverts the cross-screen unhide cleanly
+        HISTORY.undo()
+        self.assertFalse(DB.ui_screens.get(shell.nid).find_element('page_content').visible)
+
+        # Late editingFinished from a previously focused Slot field after switching to a TextElement must not crash
+        tab.on_select(shell.nid)
+        props._on_canvas_selected('unit_name')
+        props.inspector._on_slot_name_changed('page_content')
+        props.inspector._set_el('slot_name', 'page_content', 'Stale edit', True)
+
+    def test_wysiwyg_slot_previews_and_help_overlay(self) -> None:
+        from app.data.database.ui_presets import (
+            create_info_menu_shell_preset,
+            create_info_page_equipment_preset,
+            create_info_page_stats_preset,
+            create_info_page_supports_preset,
+        )
+        from app.editor.ui_editor import ui_slot_previews
+
+        shell = create_info_menu_shell_preset()
+        stats = create_info_page_stats_preset()
+        equip = create_info_page_equipment_preset()
+        supp = create_info_page_supports_preset()
+        DB.ui_screens.append(shell)
+        DB.ui_screens.append(stats)
+        DB.ui_screens.append(equip)
+        DB.ui_screens.append(supp)
+        HISTORY.commit()
+
+        dlg = UIScreenDatabase.edit(None)
+        self.addCleanup(dlg.close)
+        tab = dlg.tab
+        props = tab.right_frame
+        tab.tree_list.reset(DB.ui_screens.keys(), DB.ui_screens.categories)
+
+        before_snap = DB.ui_screens.save()
+        before_hist = len(HISTORY._undo)
+
+        tab.on_select(shell.nid)
+        self.assertIsNotNone(props.canvas.last_result)
+        self.assertFalse(props.canvas._rendered_pixmap.isNull())
+        self.assertIs(props.canvas.preview_page, stats)
+
+        # Build slot renderers directly and verify known slots render non-None surfaces
+        renderers = ui_slot_previews.build_preview_slot_renderers(
+            DB, RESOURCES, props.canvas.context, active_page_screen=stats, renderer=props.canvas._renderer
+        )
+        for key in ('portrait', 'hp_section', 'page_header', 'page_arrows', 'page_content', 'map_sprite'):
+            self.assertIn(key, renderers)
+
+        # Help Regions (R) overlay toggles cleanly and finds real help regions without mutating DB/HISTORY
+        props.help_overlay_act.setChecked(True)
+        self.assertTrue(props.canvas.show_help_overlay)
+        self.assertGreater(len(props.canvas.last_result.help_regions_in_viewport()), 0)
+
+        # Declarative Equipment and Supports presets render cleanly with zero errors
+        tab.on_select(equip.nid)
+        self.assertEqual({}, props.canvas.last_result.errors)
+        self.assertGreater(len(props.canvas.last_result.help_regions_in_viewport()), 0)
+        tab.on_select(supp.nid)
+        self.assertEqual({}, props.canvas.last_result.errors)
+
+        self.assertEqual(before_snap, DB.ui_screens.save())
+        self.assertEqual(before_hist, len(HISTORY._undo))
+
+    def test_convert_to_fixed_pixels_preserves_rect(self) -> None:
+        from app.data.database.ui_presets import create_info_menu_shell_preset
+
+        shell = create_info_menu_shell_preset()
+        DB.ui_screens.append(shell)
+        HISTORY.commit()
+
+        dlg = UIScreenDatabase.edit(None)
+        self.addCleanup(dlg.close)
+        tab = dlg.tab
+        props = tab.right_frame
+        tab.tree_list.reset(DB.ui_screens.keys(), DB.ui_screens.categories)
+        tab.on_select(shell.nid)
+
+        # page_content is stretched (h_align='stretch', v_align='stretch')
+        props._on_canvas_selected('page_content')
+        elem = shell.find_element('page_content')
+        self.assertEqual('stretch', elem.h_align)
+        before_rect = props.canvas.last_result.layout.rect_in_viewport('page_content')
+        self.assertIsNotNone(before_rect)
+
+        props.inspector.convert_element_to_fixed_pixels()
+        self.assertEqual('left', elem.h_align)
+        self.assertEqual('top', elem.v_align)
+        self.assertEqual('px', elem.width_mode)
+        self.assertEqual('px', elem.height_mode)
+        after_rect = props.canvas.last_result.layout.rect_in_viewport('page_content')
+        self.assertEqual(before_rect, after_rect)
+
+        # Undo restores stretch cleanly
+        HISTORY.undo()
+        self.assertEqual('stretch', DB.ui_screens.get(shell.nid).find_element('page_content').h_align)
+
+    def test_no_code_data_binding_presets_and_undo(self) -> None:
+        screen = UIScreenPrefab(nid='binding_test', name='Binding Test')
+        DB.ui_screens.append(screen)
+        HISTORY.commit()
+
+        dlg = UIScreenDatabase.edit(None)
+        self.addCleanup(dlg.close)
+        tab = dlg.tab
+        props = tab.right_frame
+        tab.tree_list.reset(DB.ui_screens.keys(), DB.ui_screens.categories)
+        tab.on_select(screen.nid)
+
+        # Text Data Binding
+        props._add_element('text')
+        txt = screen.find_element(props.selected_nid)
+        props.inspector._on_text_binding_changed(1)  # Unit Name
+        self.assertEqual('{unit_display_name}', txt.text)
+        self.assertEqual('{unit_desc}', txt.help_text)
+        self.assertEqual(1, props.inspector._match_text_binding(txt))
+
+        # Bar Data Binding
+        props._add_element('bar')
+        bar = screen.find_element(props.selected_nid)
+        props.inspector._on_bar_binding_changed(1)  # Unit HP
+        self.assertEqual('current_hp', bar.value_expr)
+        self.assertEqual('max_hp', bar.max_expr)
+        self.assertEqual(1, props.inspector._match_bar_binding(bar))
+
+        # Icon Data Binding
+        props._add_element('icon')
+        ic = screen.find_element(props.selected_nid)
+        props.inspector._on_icon_binding_changed(2)  # Repeater: Item Icon
+        self.assertEqual('expr', ic.icon_source)
+        self.assertEqual('entry["item"]', ic.expr)
+        self.assertEqual(2, props.inspector._match_icon_binding(ic))
+
+        # Repeater Data Binding + Undo
+        props._add_element('repeater')
+        rep = screen.find_element(props.selected_nid)
+        props.inspector._on_repeater_binding_changed(2)  # equipment_rows
+        self.assertEqual('equipment_rows', rep.items_expr)
+        self.assertEqual(2, props.inspector._match_repeater_binding(rep))
+        HISTORY.undo()
+        self.assertNotEqual('equipment_rows', DB.ui_screens.get(screen.nid).find_element(rep.nid).items_expr)
+
+    def test_unified_info_menu_bar_preview_page_and_growths_toggle(self) -> None:
+        from app.data.database.ui_presets import (
+            create_info_menu_shell_preset,
+            create_info_page_equipment_preset,
+            create_info_page_stats_preset,
+        )
+
+        shell = create_info_menu_shell_preset()
+        stats = create_info_page_stats_preset()
+        equip = create_info_page_equipment_preset()
+        other = UIScreenPrefab(nid='standalone_ui', name='Standalone', target='custom')
+        DB.ui_screens.append(shell)
+        DB.ui_screens.append(stats)
+        DB.ui_screens.append(equip)
+        DB.ui_screens.append(other)
+        HISTORY.commit()
+
+        dlg = UIScreenDatabase.edit(None)
+        self.addCleanup(dlg.close)
+        tab = dlg.tab
+        props = tab.right_frame
+        tab.tree_list.reset(DB.ui_screens.keys(), DB.ui_screens.categories)
+
+        before_snap = DB.ui_screens.save()
+        before_hist = len(HISTORY._undo)
+
+        # Hidden for non-Info-Menu screens
+        tab.on_select(other.nid)
+        self.assertTrue(props.info_bar.isHidden())
+
+        # Visible for Info Menu shell with Frame + 2 pages tabs & Preview Page switcher
+        tab.on_select(shell.nid)
+        self.assertFalse(props.info_bar.isHidden())
+        self.assertFalse(props.preview_page_combo.isHidden())
+        self.assertEqual(3, props.info_tabs.count())
+
+        # Switch preview page inside Frame -> updates canvas.preview_page and context page_id
+        idx = props.preview_page_combo.findData(equip.nid)
+        self.assertGreaterEqual(idx, 0)
+        props.preview_page_combo.setCurrentIndex(idx)
+        props._on_preview_page_changed()
+        self.assertIs(props.canvas.preview_page, equip)
+        self.assertEqual('equipment', props.canvas.context.local_args.get('page_id'))
+
+        # Toggle Growths -> updates context growth_flag live
+        props.growths_toggle.setChecked(True)
+        self.assertTrue(props.canvas.context.local_args.get('growth_flag'))
+
+        # Click page tab -> switches active screen to stats page
+        props._request_select_screen(stats.nid)
+        self.assertIs(props.current, stats)
+        self.assertTrue(props.preview_page_combo.isHidden())
+
+        # None of those workspace navigation / preview toggles mutated DB or HISTORY
+        self.assertEqual(before_snap, DB.ui_screens.save())
+        self.assertEqual(before_hist, len(HISTORY._undo))
+
+        # Disabled screen gets dimmed foreground in left list
+        stats.enabled = False
+        self.assertIsNotNone(tab.get_foreground(stats.nid))
+        stats.enabled = True
+        self.assertIsNone(tab.get_foreground(stats.nid))
+
 
 if __name__ == '__main__':
     unittest.main()

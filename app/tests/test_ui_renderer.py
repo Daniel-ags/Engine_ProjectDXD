@@ -687,6 +687,114 @@ class UIRendererHeadlessTests(unittest.TestCase):
             tr.menu = None
             tr.draw(surf)
 
+    def test_info_menu_help_dlgs_follow_moved_and_cross_page_slots(self):
+        from app.data.database.ui_presets import create_info_menu_shell_preset
+        from app.engine.info_menu.info_graph import InfoGraph
+        from app.engine.info_menu.info_menu_state import InfoMenuState
+        from app.engine.objects.unit import UnitObject
+
+        shell = create_info_menu_shell_preset()
+        # Page 1 (personal_data) includes an equipment slot shifted to x=120, y=10
+        page1 = UIScreenPrefab(
+            nid='p_stats_plus_eq',
+            name='Stats+Eq',
+            target='info_menu_page',
+            enabled=True,
+            page_id='personal_data',
+            page_order=0,
+            h_align='stretch',
+            v_align='stretch',
+            elements=[
+                SlotElement(nid='eq_on_p1', slot_name='equipment', x=120, y=10, width=140, height=160),
+            ],
+        )
+        # Page 2 (equipment) places the same equipment slot at x=0, y=0
+        page2 = UIScreenPrefab(
+            nid='p_eq_only',
+            name='Equipment',
+            target='info_menu_page',
+            enabled=True,
+            page_id='equipment',
+            page_order=1,
+            h_align='stretch',
+            v_align='stretch',
+            elements=[
+                SlotElement(nid='eq_on_p2', slot_name='equipment', x=0, y=0, width=200, height=160),
+            ],
+        )
+        # Page 3 (custom page_id) places a wexp slot at x=16, y=48
+        page3 = UIScreenPrefab(
+            nid='p_custom_wexp',
+            name='Custom',
+            target='info_menu_page',
+            enabled=True,
+            page_id='custom_combo',
+            page_order=2,
+            h_align='stretch',
+            v_align='stretch',
+            elements=[
+                SlotElement(nid='wexp_on_custom', slot_name='wexp', x=16, y=48, width=200, height=48),
+            ],
+        )
+        DB.ui_screens.append(shell)
+        DB.ui_screens.append(page1)
+        DB.ui_screens.append(page2)
+        DB.ui_screens.append(page3)
+
+        unit = UnitObject.from_prefab(DB.units[0])
+        if not unit.wexp and DB.weapons:
+            unit.wexp[DB.weapons[0].nid] = 31
+
+        state = InfoMenuState('info_menu')
+        state._init()
+        state.unit = unit
+        state.scroll_units = [unit]
+        state.growth_flag = False
+        state.info_graph = InfoGraph()
+        state.info_flag = False
+        state.bg = None
+        state.logo = None
+        state.mouse_indicator = SimpleNamespace(draw=lambda _s: None)
+        state.build_arrows()
+        state.transition = None
+        state.transition_counter = 0
+        state.transparency = 0
+        state.scroll_offset_x = 0
+        state.scroll_offset_y = 0
+        state._refresh_pages(unit)
+        state.reset_surfs()
+        state.state = 'personal_data'
+        state.info_graph.set_current_state('personal_data')
+
+        fake_game = SimpleNamespace(
+            tilemap=None, camera=None, game_vars={}, supports=SimpleNamespace(get_pairs=lambda _n: []),
+            get_unit=lambda _n: None,
+        )
+        surf = engine.create_surface((384, 240))
+        with patch('app.engine.info_menu.info_menu_state.game', fake_game):
+            # Draw page 1 -> equipment slot BBs must land in 'personal_data' at shifted x (not 'equipment'!)
+            state.draw(surf)
+            p1_bbs = state.info_graph.registry['personal_data']
+            p1_eq_xs = [bb.aabb[0] for bb in p1_bbs if bb.aabb[0] >= 200]
+            self.assertGreater(len(p1_eq_xs), 0, 'Equipment slot on personal_data must register BBs in personal_data')
+
+            # Switch to page 2 -> equipment slot BBs must land in 'equipment' at unshifted x (not poisoned by page 1!)
+            state.state = 'equipment'
+            state.info_graph.set_current_state('equipment')
+            state.draw(surf)
+            p2_bbs = state.info_graph.registry['equipment']
+            p2_eq_xs = [bb.aabb[0] for bb in p2_bbs if 96 <= bb.aabb[0] < 160]
+            self.assertGreater(len(p2_eq_xs), 0, 'Equipment slot on page 2 must register at page 2 x, not page 1 x')
+            self.assertEqual(min(p1_eq_xs) - min(p2_eq_xs), 120)
+
+            # Switch to custom page 3 -> both shell ('all') BBs AND moved wexp slot BBs must land in 'custom_combo'
+            state.state = 'custom_combo'
+            state.info_graph.set_current_state('custom_combo')
+            state.draw(surf)
+            p3_bbs = state.info_graph.registry['custom_combo']
+            self.assertTrue(any(bb.aabb[0] < 96 for bb in p3_bbs), 'Shell help BBs must exist on custom page_id')
+            self.assertTrue(any(bb.aabb[0] >= 100 and bb.aabb[1] >= 70 for bb in p3_bbs), 'Moved wexp slot BBs must register in custom_combo')
+
 
 if __name__ == '__main__':
     unittest.main()

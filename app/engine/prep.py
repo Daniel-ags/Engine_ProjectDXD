@@ -398,7 +398,24 @@ class PrepPickUnitsState(State):
         unstuck_units = [unit for unit in player_units if unit not in stuck_units]
 
         self.units = stuck_units + sorted(unstuck_units, key=lambda unit: bool(unit.position), reverse=True)
-        self.menu = menus.Table(None, self.units, (6, 2), (110, 24))
+        if WINWIDTH > 240 or WINHEIGHT > 160:
+            rows = min(8, max(6, (WINHEIGHT - 64) // 16))
+            self.left_x = max(4, (WINWIDTH - 256) // 2)
+            self.right_x = self.left_x + 120
+            total_h = 24 + (rows * 16 + 8) + 28
+            self.top_y = max(4, (WINHEIGHT - total_h) // 2)
+            self.table_y = self.top_y + 24
+            self.fatigue_y = self.table_y + rows * 16 + 12
+            self.items_y = self.top_y + 40
+        else:
+            rows = 6
+            self.left_x = 4
+            self.right_x = 110
+            self.top_y = 4
+            self.table_y = 24
+            self.fatigue_y = 132
+            self.items_y = 44
+        self.menu = menus.Table(None, self.units, (rows, 2), (self.right_x, self.table_y))
         self.menu.set_mode('position')
         # As on the GBA (ProcPrepUnit_Idle), the hand stops at the left and right edges
         self.menu.wrap_rows = False
@@ -506,7 +523,7 @@ class PrepPickUnitsState(State):
     def update(self):
         self.menu.update()
 
-    def draw_pick_units_card(self, surf):
+    def draw_pick_units_card(self, surf, topleft=None):
         bg_surf = base_surf.create_base_surf(132, 24, 'menu_bg_white')
         player_units = game.get_units_in_party()
         on_map = [unit for unit in game.units if unit.position and unit in player_units and game.check_for_region(unit.position, 'formation')]
@@ -525,12 +542,13 @@ class PrepPickUnitsState(State):
         for word, font in zip(pick_s, pick_f):
             font.blit(word, bg_surf, (left_justify, 4))
             left_justify += font.width(word)
-        surf.blit(bg_surf, (110, 4))
+        pos = topleft if topleft is not None else (getattr(self, 'right_x', 110), getattr(self, 'top_y', 4))
+        surf.blit(bg_surf, pos)
 
-    def draw_fatigue_card(self, surf):
+    def draw_fatigue_card(self, surf, topleft=None):
         # Useful for telling at a glance which units are fatigued
         bg_surf = base_surf.create_base_surf(132, 24)
-        topleft = (110, 128 + 4)
+        pos = topleft if topleft is not None else (getattr(self, 'right_x', 110), getattr(self, 'fatigue_y', 132))
         unit = self.menu.get_current()
         if 'Blacklist' in unit.tags:
             text = text_funcs.translate('Away')
@@ -539,7 +557,7 @@ class PrepPickUnitsState(State):
         else:
             text = text_funcs.translate('Ready!')
         get_font('ui_prep', 'text').blit_center(text, bg_surf, (66, 4))
-        surf.blit(bg_surf, topleft)
+        surf.blit(bg_surf, pos)
 
     def draw(self, surf):
         if self.bg:
@@ -559,15 +577,11 @@ class PrepPickUnitsState(State):
                     menus.draw_unit_items(dest, (rect[0], rect[1]), cur_unit, include_top=True)
 
             def _pick_card(dest, rect, _elem, _ctx):
-                tmp = engine.create_surface((max(WINWIDTH, 248), 32), transparent=True)
-                self.draw_pick_units_card(tmp)
-                dest.blit(engine.subsurface(tmp, (110, 4, 132, 24)), (rect[0], rect[1]))
+                self.draw_pick_units_card(dest, (rect[0], rect[1]))
 
             def _fatigue_card(dest, rect, _elem, _ctx):
                 if DB.constants.value('fatigue') and game.game_vars.get('_fatigue') and cur_unit is not None:
-                    tmp = engine.create_surface((max(WINWIDTH, 248), max(WINHEIGHT, 160)), transparent=True)
-                    self.draw_fatigue_card(tmp)
-                    dest.blit(engine.subsurface(tmp, (110, 132, 132, 24)), (rect[0], rect[1]))
+                    self.draw_fatigue_card(dest, (rect[0], rect[1]))
 
             rendered = DEFAULT_RENDERER.render_target(
                 'prep_pick_units', ctx,
@@ -588,7 +602,7 @@ class PrepPickUnitsState(State):
                     self.menu.topleft = (sx + rx, sy + ry)
                 return surf
         if self.menu.get_current():
-            menus.draw_unit_items(surf, (4, 44), self.menu.get_current(), include_top=True)
+            menus.draw_unit_items(surf, (getattr(self, 'left_x', 4), getattr(self, 'items_y', 44)), self.menu.get_current(), include_top=True)
 
         self.draw_pick_units_card(surf)
         if DB.constants.value('fatigue') and game.game_vars.get('_fatigue'):
@@ -958,18 +972,41 @@ class PrepFormationMenuState(MapState):
         return surf
 
 
+def _prep_manage_layout():
+    """Shared responsive coordinates for PrepManageState and its sub-states."""
+    ox = max(0, (WINWIDTH - 240) // 2)
+    if WINHEIGHT > 160:
+        # draw_unit_items(..., include_face=True) is 120px tall; fit table + items cleanly
+        rows = min(5, max(4, (WINHEIGHT - 136) // 16))
+        total_h = rows * 16 + 8 + 120
+        menu_y = max(4, (WINHEIGHT - total_h) // 2)
+    else:
+        rows = 4
+        menu_y = 0
+    items_y = menu_y + rows * 16 + 8
+    return ox, rows, menu_y, items_y
+
+
 def draw_funds(surf):
-    # Draw R: Info display
+    # Draw R: Info display anchored to bottom-right
+    sw, sh = surf.get_width(), surf.get_height()
+    funds_x = sw - 72
+    funds_y = sh - 23
+    info_x = funds_x - 45
+    info_y = sh - 17
+    money_right_x = funds_x + 51
+    money_y = sh - 19
+
     helper = get_input_manager().get_button_name('INFO').upper()
     font_yellow = get_font('ui_prep-yellow', 'text-yellow')
     font_blue = get_font('ui_prep-blue', 'text-blue')
     font_base = get_font('ui_prep', 'text')
-    font_yellow.blit(helper, surf, (123, 143))
-    font_base.blit(': Info', surf, (123 + font_blue.width(helper), 143))
+    font_yellow.blit(helper, surf, (info_x, info_y))
+    font_base.blit(': Info', surf, (info_x + font_blue.width(helper), info_y))
     # Draw Funds display
-    surf.blit(SPRITES.get('funds_display'), (168, 137))
+    surf.blit(SPRITES.get('funds_display'), (funds_x, funds_y))
     money = str(game.get_money())
-    font_blue.blit_right(money, surf, (219, 141))
+    font_blue.blit_right(money, surf, (money_right_x, money_y))
 
 
 class PrepManageState(State):
@@ -980,7 +1017,10 @@ class PrepManageState(State):
 
         units = game.get_units_in_party()
         self.units = sorted(units, key=lambda unit: bool(unit.position), reverse=True)
-        self.menu = menus.Table(None, self.units, (4, 3), (6, 0))
+        ox, rows, menu_y, items_y = _prep_manage_layout()
+        self.layout_ox = ox
+        self.layout_items_y = items_y
+        self.menu = menus.Table(None, self.units, (rows, 3), (ox + 6, menu_y))
         # As on the GBA (PrepItemScreen_DpadKeyHandler), the hand stops at the left and right edges
         self.menu.wrap_rows = False
         if self.name.startswith('base'):
@@ -1115,8 +1155,9 @@ class PrepManageState(State):
                     self.menu.topleft = (sx + rx, sy + ry)
                 return surf
         self.menu.draw(surf)
-        menus.draw_unit_items(surf, (6, 72), self.menu.get_current(), include_face=True, shimmer=2)
-        surf.blit(self.quick_disp, (WINWIDTH//2 + 10, WINHEIGHT//2 + 9))
+        ox, _, _, items_y = _prep_manage_layout()
+        menus.draw_unit_items(surf, (ox + 6, items_y), self.menu.get_current(), include_face=True, shimmer=2)
+        surf.blit(self.quick_disp, (ox + 130, items_y + 17))
         draw_funds(surf)
         return surf
 
@@ -1188,7 +1229,8 @@ class PrepManageSelectState(State):
         if game.game_vars.get('_convoy'):
             options[4] = 'Items'
         ignore = self.get_ignore()
-        self.select_menu = menus.Table(self.unit, options, (3, 2), (120, 80))
+        ox, _, _, items_y = _prep_manage_layout()
+        self.select_menu = menus.Table(self.unit, options, (3, 2), (ox + 120, items_y + 8))
         self.select_menu.set_ignore(ignore)
 
     def get_ignore(self) -> list:
@@ -1284,7 +1326,8 @@ class PrepManageSelectState(State):
         if self.bg:
             self.bg.draw(surf)
         self.menu.draw(surf)
-        menus.draw_unit_items(surf, (6, 72), self.unit, include_face=True, include_top=True, shimmer=2)
+        ox, _, _, items_y = _prep_manage_layout()
+        menus.draw_unit_items(surf, (ox + 6, items_y), self.unit, include_face=True, include_top=True, shimmer=2)
         self.select_menu.draw(surf)
         draw_funds(surf)
         return surf
@@ -1354,8 +1397,9 @@ class PrepTradeSelectState(State):
     def draw(self, surf):
         if self.bg:
             self.bg.draw(surf)
-        menus.draw_unit_items(surf, (6, 72), self.unit, include_face=True, shimmer=2)
-        menus.draw_unit_items(surf, (126, 72), self.menu.get_current(), include_face=True, right=False, shimmer=2)
+        ox, _, _, items_y = _prep_manage_layout()
+        menus.draw_unit_items(surf, (ox + 6, items_y), self.unit, include_face=True, shimmer=2)
+        menus.draw_unit_items(surf, (ox + 126, items_y), self.menu.get_current(), include_face=True, right=False, shimmer=2)
 
         self.menu.draw(surf)
 
@@ -1636,7 +1680,8 @@ class PrepRestockState(State):
         self.unit = game.memory['current_unit']
         self.unit_menu = game.memory['manage_menu']
 
-        topleft = (6, 72)
+        ox, _, _, items_y = _prep_manage_layout()
+        topleft = (ox + 6, items_y)
         self.menu = menus.Inventory(self.unit, self.unit.items, topleft)
         # ignore = [not convoy_funcs.can_restock(item) for item in self.unit.items]
         ignore = [not convoy_funcs.can_restock(option.get()) if option.get() else True for option in self.menu.options]
@@ -1708,7 +1753,8 @@ class PrepUseState(State):
 
         self._proceed_with_targets_item = False
 
-        topleft = (6, 72)
+        ox, _, _, items_y = _prep_manage_layout()
+        topleft = (ox + 6, items_y)
         self.menu = menus.Inventory(self.unit, self.unit.items, topleft)
 
     def begin(self):

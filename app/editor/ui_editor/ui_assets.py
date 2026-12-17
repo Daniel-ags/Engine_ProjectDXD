@@ -204,6 +204,16 @@ class _SampleUnitProxy:
         self.stats = {k: int(v) for k, v in (getattr(prefab, 'bases', None) or {}).items()}
         self.growths = {k: int(v) for k, v in (getattr(prefab, 'growths', None) or {}).items()}
         self.notes = list(getattr(prefab, 'notes', None) or [])
+        self.wexp: dict[str, int] = {}
+        wexp_gain = getattr(prefab, 'wexp_gain', None)
+        if isinstance(wexp_gain, dict):
+            for w_nid, gain_obj in wexp_gain.items():
+                val = getattr(gain_obj, 'wexp_gain', 0) if not isinstance(gain_obj, (int, float)) else gain_obj
+                if val and int(val) > 0:
+                    self.wexp[w_nid] = int(val)
+        if not self.wexp and db.weapons:
+            for idx, w in enumerate(list(db.weapons)[:2]):
+                self.wexp[w.nid] = 95 if idx == 0 else 50
         self.max_skills = max(1, int(db.constants.value('max_skills') or 12))
         base_hp = int(self.stats.get('HP', 20))
         self._max_hp = max(1, base_hp)
@@ -250,6 +260,11 @@ def build_mock_context(
     terrain_hp: Optional[int] = None,
     objective_text: str = 'Seize gate',
     hp_ratio: float = 0.75,
+    growth_flag: bool = False,
+    page_id: str = 'personal_data',
+    page_title: str = 'Personal Data',
+    page_index: int = 0,
+    page_count: int = 4,
 ) -> UIContext:
     """Create a merged sample UIContext so any HUD target renders meaningfully in the editor."""
     unit_prefab = db.units.get(unit_nid) if unit_nid else (db.units[0] if db.units else None)
@@ -290,13 +305,24 @@ def build_mock_context(
     left_stats = left_stats[:7 if extra_row else 6]
     right_stats = right_stats[:7 if extra_row else 6]
 
+    sample_support_rows = []
+    if sample_unit2 is not None:
+        aff2 = db.affinities.get(sample_unit2.affinity) if (db.affinities and sample_unit2.affinity) else (db.affinities[0] if db.affinities else None)
+        sample_support_rows.append({
+            'partner_nid': sample_unit2.nid,
+            'partner_name': sample_unit2.name,
+            'affinity': aff2,
+            'affinity_desc': getattr(aff2, 'desc', '') if aff2 is not None else sample_unit2.name,
+            'rank': 'B',
+        })
+
     info_ctx = build_info_menu_context(
         None, sample_unit,
-        page_id='personal_data',
-        page_title='Personal Data',
-        page_index=0,
-        page_count=4,
-        growth_flag=False,
+        page_id=page_id,
+        page_title=page_title,
+        page_index=page_index,
+        page_count=page_count,
+        growth_flag=growth_flag,
         left_stats=left_stats,
         right_stats=right_stats,
         unique_skills=unique_skills,
@@ -304,6 +330,8 @@ def build_mock_context(
         personal_skills=personal_skills,
         status_skills=status_skills,
         max_skills=sample_unit.max_skills if sample_unit is not None else None,
+        combat_stats={'atk': 15, 'hit': 100, 'crit': 14, 'avoid': 20, 'attack_speed': 10, 'rng': '1-2'},
+        support_rows=sample_support_rows,
     )
     obj_menu_ctx = build_objective_menu_context(None, sample_unit, lines, ('Lord falls',), '0:12:34')
     obj_menu_ctx.local_args.update({

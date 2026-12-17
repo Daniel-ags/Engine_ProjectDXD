@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from typing import Callable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
-    QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
     QFrame,
@@ -23,6 +22,7 @@ from PyQt5.QtWidgets import (
     QSpinBox,
     QStackedWidget,
     QTableWidget,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -36,10 +36,8 @@ from app.data.database.ui_screens import (
     FONT_MODES,
     GEM_MODES,
     GEM_TYPES,
-    H_ALIGNMENTS,
     ICON_SOURCES,
     KNOWN_SLOTS,
-    LAYOUT_MODES,
     MENU_DATA_TYPES,
     MENU_DECORATION_MODES,
     MENU_ORIENTATIONS,
@@ -54,13 +52,10 @@ from app.data.database.ui_screens import (
     SIZE_MODES,
     SPRITE_SCALE_MODES,
     SPRITE_SOURCES,
-    TEXT_ALIGNMENTS,
     UI_ACTION_TYPES,
-    V_ALIGNMENTS,
     BarElement,
     BattlePreviewElement,
     ButtonElement,
-    GroupElement,
     IconElement,
     MenuElement,
     PanelElement,
@@ -79,13 +74,71 @@ from app.data.resources.resources import RESOURCES, Resources
 from app.editor.lib.components.validated_line_edit import NidLineEdit
 from app.editor.ui_editor import ui_assets
 from app.editor.ui_editor.sprite_picker import ColorButton, SpriteSelectorWidget
-from app.extensions.custom_gui import PropertyBox
+from app.editor.ui_editor.ui_widgets import (
+    BAR_DATA_PRESETS,
+    ICON_DATA_PRESETS,
+    REPEATER_SOURCE_PRESETS,
+    SLOT_DESCRIPTIONS,
+    TEXT_DATA_PRESETS,
+    AnchorPickerWidget,
+    QuickAlignBar,
+    SegmentedControl,
+    attach_variable_picker,
+    element_type_icon,
+    humanize_target,
+    lt_icon,
+)
+from app.extensions.custom_gui import ComboBox, Dialog, PropertyBox, QHLine
 from app.utilities.typing import NID
+
+_BOUNDS_LABELS = {
+    'screen': 'Full Screen',
+    'safe_area': 'Safe Area (Margin)',
+    'map_viewport': 'Map Viewport',
+}
+
+_PANEL_SCALE_LABELS = {
+    'slice9': '9-Slice (Auto)',
+    'custom_slice': 'Custom 9-Slice',
+    'stretch': 'Stretch',
+}
+
+_SPRITE_SCALE_LABELS = {
+    'none': 'Original Size',
+    'stretch': 'Stretch to Box',
+    'contain': 'Fit (Keep Aspect)',
+    'cover': 'Fill (Crop)',
+    'tile': 'Tile',
+    'slice9': '9-Slice',
+    'custom_slice': 'Custom 9-Slice',
+}
+
+_SIZE_MODE_LABELS = {
+    'px': 'px',
+    'percent': '%',
+    'auto': 'Auto',
+    'fill': 'Fill',
+}
+
+
+def _wrap_scroll(widget: QWidget, parent: QWidget) -> QScrollArea:
+    sc = QScrollArea(parent)
+    sc.setWidgetResizable(True)
+    sc.setFrameShape(QFrame.NoFrame)
+    sc.setWidget(widget)
+    return sc
 
 
 def _spin(min_v: int, max_v: int, parent: QWidget) -> QSpinBox:
     sb = QSpinBox(parent)
     sb.setRange(min_v, max_v)
+    return sb
+
+
+def _opt_spin(min_v: int, max_v: int, parent: QWidget, zero_text: str = 'Auto') -> QSpinBox:
+    sb = QSpinBox(parent)
+    sb.setRange(min_v, max_v)
+    sb.setSpecialValueText(zero_text)
     return sb
 
 
@@ -120,15 +173,76 @@ def _quad_row(
     return box
 
 
-def _opt_spin(min_v: int, max_v: int, parent: QWidget, zero_text: str = 'Auto') -> QSpinBox:
-    sb = QSpinBox(parent)
-    sb.setRange(min_v, max_v)
-    sb.setSpecialValueText(zero_text)
-    return sb
+def _fill_labeled_combo(combo: QComboBox, values, label_map: Dict[str, str]) -> None:
+    combo.clear()
+    for val in values:
+        combo.addItem(label_map.get(val, val.replace('_', ' ').title()), val)
 
 
-class _ResolutionOverrideDialog(QDialog):
-    """Dialog for adding or editing a UIResolutionOverride breakpoint."""
+def _set_combo_data(combo: QComboBox, value: str) -> None:
+    idx = combo.findData(value)
+    if idx >= 0:
+        combo.setCurrentIndex(idx)
+    else:
+        combo.setCurrentText(value)
+
+
+def _set_form_row_visible(form: QFormLayout, field_widget: QWidget, visible: bool) -> None:
+    field_widget.setVisible(visible)
+    lbl = form.labelForField(field_widget)
+    if lbl is not None:
+        lbl.setVisible(visible)
+
+
+def _convert_axis_for_anchor(
+    obj_pos: int,
+    obj_span: int,
+    parent_start: int,
+    parent_span: int,
+    new_align: str,
+) -> Tuple[int, Optional[int]]:
+    if new_align == 'stretch':
+        new_off = obj_pos - parent_start
+        new_margin_end = (parent_start + parent_span) - (obj_pos + obj_span)
+        return int(new_off), int(new_margin_end)
+    if new_align == 'center':
+        base = parent_start + (parent_span - obj_span) // 2
+        return int(obj_pos - base), None
+    if new_align in ('right', 'bottom'):
+        base = parent_start + parent_span - obj_span
+        return int(obj_pos - base), None
+    return int(obj_pos - parent_start), None
+
+
+class _AutoSizeStackedWidget(QStackedWidget):
+    """QStackedWidget whose sizeHint tracks only the currently active page."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.currentChanged.connect(self._sync_sizes)
+
+    def _sync_sizes(self, _idx: int = -1) -> None:
+        cur = self.currentWidget()
+        for i in range(self.count()):
+            w = self.widget(i)
+            if w is None:
+                continue
+            pol = w.sizePolicy()
+            pol.setVerticalPolicy(pol.Preferred if w is cur else pol.Ignored)
+            w.setSizePolicy(pol)
+        self.updateGeometry()
+
+    def sizeHint(self):
+        cur = self.currentWidget()
+        return cur.sizeHint() if cur is not None else super().sizeHint()
+
+    def minimumSizeHint(self):
+        cur = self.currentWidget()
+        return cur.minimumSizeHint() if cur is not None else super().minimumSizeHint()
+
+
+class _ResolutionOverrideDialog(Dialog):
+    """LT-native Dialog for adding or editing a UIResolutionOverride breakpoint."""
 
     def __init__(
         self,
@@ -138,12 +252,11 @@ class _ResolutionOverrideDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle('Resolution Override')
-        self.resize(360, 340)
+        self.resize(380, 360)
         ov = override or UIResolutionOverride()
 
         root = QVBoxLayout(self)
         form = QFormLayout()
-        form.setSpacing(4)
 
         self.nid_edit = QLineEdit(ov.nid, self)
         self.nid_edit.setPlaceholderText('Optional label (e.g. compact_gba)')
@@ -161,7 +274,7 @@ class _ResolutionOverrideDialog(QDialog):
         self.max_h.setValue(int(ov.max_height))
         form.addRow('Height (px)', _pair_row(self, 'Min', self.min_h, 'Max', self.max_h))
 
-        self.target_combo = QComboBox(self)
+        self.target_combo = ComboBox(self)
         self.target_combo.addItem('[Screen root]', '')
         for nid in screen.all_element_nids():
             if nid:
@@ -186,8 +299,10 @@ class _ResolutionOverrideDialog(QDialog):
         root.addWidget(self.table, 1)
 
         prop_btns = QHBoxLayout()
-        add_btn = QPushButton('+ Property', self)
+        add_btn = QPushButton('Add Property', self)
+        add_btn.setIcon(lt_icon('plus'))
         del_btn = QPushButton('Remove', self)
+        del_btn.setIcon(lt_icon('x'))
         add_btn.clicked.connect(lambda: self.add_property_row(self._next_unused_prop(), None))
         del_btn.clicked.connect(self._remove_selected_row)
         prop_btns.addWidget(add_btn)
@@ -202,10 +317,7 @@ class _ResolutionOverrideDialog(QDialog):
         else:
             self.add_property_row('width', 240)
 
-        btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self)
-        btns.accepted.connect(self.accept)
-        btns.rejected.connect(self.reject)
-        root.addWidget(btns)
+        root.addWidget(self.buttonbox)
 
     def _next_unused_prop(self) -> str:
         used = set()
@@ -237,7 +349,7 @@ class _ResolutionOverrideDialog(QDialog):
             cb.setChecked(coerce_override_value(prop, value) if value is not None else True)
             return cb
         if kind == 'choice':
-            combo = QComboBox(self.table)
+            combo = ComboBox(self.table)
             combo.addItems(choices)
             if value is not None and str(value) in choices:
                 combo.setCurrentText(str(value))
@@ -247,7 +359,7 @@ class _ResolutionOverrideDialog(QDialog):
     def add_property_row(self, prop: str, value) -> int:
         row = self.table.rowCount()
         self.table.insertRow(row)
-        p_combo = QComboBox(self.table)
+        p_combo = ComboBox(self.table)
         p_combo.addItems(self._prop_names)
         if prop in self._prop_names:
             p_combo.setCurrentText(prop)
@@ -298,14 +410,14 @@ class _ResolutionOverrideDialog(QDialog):
         )
 
 
-class UIInspector(QScrollArea):
-    """Context-sensitive inspector editing either a UIScreenPrefab or a selected UIElementPrefab.
-
-    All signal handlers guard against ``self._loading`` so displaying a record never mutates it.
-    """
+class UIInspector(QWidget):
+    """Lex Talionis native tabbed inspector (QTabWidget + QGroupBox + LT widgets)."""
 
     changed = pyqtSignal(str, bool)  # (history_label, commit_now)
     element_nid_changed = pyqtSignal(str, str)  # (old_nid, new_nid)
+    align_requested = pyqtSignal(str)
+    duplicate_requested = pyqtSignal()
+    delete_requested = pyqtSignal()
 
     def __init__(
         self,
@@ -313,24 +425,30 @@ class UIInspector(QScrollArea):
         resources: Resources = RESOURCES,
         attempt_change_nid: Optional[Callable[[NID, NID], bool]] = None,
         parent: Optional[QWidget] = None,
+        context_provider: Optional[Callable[[], Any]] = None,
+        layout_provider: Optional[Callable[[], Optional[Tuple[Tuple[int, int, int, int], Tuple[int, int, int, int]]]]] = None,
     ) -> None:
         super().__init__(parent)
         self._db = db
         self._res = resources
         self._attempt_change_nid = attempt_change_nid
+        self._context_provider = context_provider
+        self._layout_provider = layout_provider
         self._loading = False
         self._screen: Optional[UIScreenPrefab] = None
         self._elem: Optional[UIElementPrefab] = None
 
-        self.setWidgetResizable(True)
-        self.setFrameShape(QFrame.NoFrame)
-        self.setMinimumWidth(260)
+        self.setMinimumWidth(330)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
 
         self._stack = QStackedWidget(self)
-        self.setWidget(self._stack)
+        root.addWidget(self._stack)
 
-        self._empty_page = QLabel('No UI screen selected.', self._stack)
+        self._empty_page = QLabel('Select a screen or layer to edit its properties.', self._stack)
         self._empty_page.setAlignment(Qt.AlignCenter)
+        self._empty_page.setWordWrap(True)
         self._stack.addWidget(self._empty_page)
 
         self._screen_page = self._build_screen_page()
@@ -340,51 +458,46 @@ class UIInspector(QScrollArea):
         self._stack.addWidget(self._elem_page)
 
     # ------------------------------------------------------------------
-    # Builders
+    # Screen Page — QTabWidget: [ General | Layout | Overrides ]
     # ------------------------------------------------------------------
     def _build_screen_page(self) -> QWidget:
         page = QWidget(self._stack)
         root = QVBoxLayout(page)
-        root.setContentsMargins(6, 6, 6, 6)
-        root.setSpacing(8)
+        root.setContentsMargins(0, 0, 0, 0)
 
-        general = QGroupBox('Screen', page)
+        self.scr_tabs = QTabWidget(page)
+        self.scr_tabs.setUsesScrollButtons(False)
+        root.addWidget(self.scr_tabs)
+
+        # --- Tab 1: General ---
+        tab_gen = QWidget(self.scr_tabs)
+        gen_lay = QVBoxLayout(tab_gen)
+
+        general = QGroupBox('Screen', tab_gen)
         gf = QFormLayout(general)
-        gf.setSpacing(4)
-
         self.screen_nid_box = PropertyBox('Unique ID', NidLineEdit, general)
         self.screen_nid_box.edit.editingFinished.connect(self.nid_done_editing)
         gf.addRow(self.screen_nid_box)
 
         self.scr_name = QLineEdit(general)
+        self.scr_name.setPlaceholderText('Display name')
         self.scr_name.textEdited.connect(lambda v: self._set_scr('name', v, 'Edit screen name', False))
         self.scr_name.editingFinished.connect(lambda: self._commit_if_active('Edit screen name'))
-        gf.addRow('Name', self.scr_name)
+        gf.addRow('Display Name', self.scr_name)
 
-        self.scr_target = QComboBox(general)
-        self.scr_target.addItems(SCREEN_TARGETS)
-        self.scr_target.activated[str].connect(lambda v: self._set_scr_and_refresh_enabled('target', v, 'Change screen target'))
-        gf.addRow('Target', self.scr_target)
+        self.scr_target = ComboBox(general)
+        for t in SCREEN_TARGETS:
+            self.scr_target.addItem(humanize_target(t), t)
+        self.scr_target.activated.connect(self._on_scr_target_changed)
+        gf.addRow('Applies To', self.scr_target)
 
-        self.scr_enabled = QCheckBox('Enabled (overrides built-in when target != custom)', general)
+        self.scr_enabled = QCheckBox('Active in game (replace built-in UI)', general)
         self.scr_enabled.clicked.connect(lambda v: self._set_scr('enabled', bool(v), 'Toggle screen enabled', True))
         gf.addRow(self.scr_enabled)
+        gen_lay.addWidget(general)
 
-        self.scr_condition = QLineEdit(general)
-        self.scr_condition.setPlaceholderText('Optional Python condition')
-        self.scr_condition.textEdited.connect(lambda v: self._set_scr('condition', v, 'Edit screen condition', False))
-        self.scr_condition.editingFinished.connect(lambda: self._commit_if_active('Edit screen condition'))
-        gf.addRow('Condition', self.scr_condition)
-
-        self.scr_desc = QLineEdit(general)
-        self.scr_desc.textEdited.connect(lambda v: self._set_scr('desc', v, 'Edit screen description', False))
-        self.scr_desc.editingFinished.connect(lambda: self._commit_if_active('Edit screen description'))
-        gf.addRow('Notes', self.scr_desc)
-        root.addWidget(general)
-
-        self.scr_page_box = QGroupBox('Info Menu Page', page)
+        self.scr_page_box = QGroupBox('Info Menu Page', tab_gen)
         pf = QFormLayout(self.scr_page_box)
-        pf.setSpacing(4)
         self.scr_page_id = QLineEdit(self.scr_page_box)
         self.scr_page_id.setPlaceholderText('Defaults to screen ID')
         self.scr_page_id.textEdited.connect(lambda v: self._set_scr('page_id', v.strip(), 'Edit page ID', False))
@@ -394,133 +507,200 @@ class UIInspector(QScrollArea):
         self.scr_page_order = _spin(-100, 1000, self.scr_page_box)
         self.scr_page_order.valueChanged.connect(lambda v: self._set_scr('page_order', int(v), 'Edit page order', False))
         self.scr_page_order.editingFinished.connect(lambda: self._commit_if_active('Edit page order'))
-        pf.addRow('Order', self.scr_page_order)
+        pf.addRow('Tab Order', self.scr_page_order)
 
         self.scr_page_logo = SpriteSelectorWidget(self._res, self.scr_page_box)
         self.scr_page_logo.value_changed.connect(lambda v, c: self._set_scr('page_logo', v or None, 'Edit page logo', c))
-        pf.addRow('Logo Sprite', self.scr_page_logo)
-        root.addWidget(self.scr_page_box)
+        pf.addRow('Header Logo', self.scr_page_logo)
+        gen_lay.addWidget(self.scr_page_box)
 
-        self.scr_interactive_box = QGroupBox('Interactive (custom_ui)', page)
+        self.scr_interactive_box = QGroupBox('Window Behavior', tab_gen)
         iaf = QFormLayout(self.scr_interactive_box)
-        iaf.setSpacing(4)
-        self.scr_transparent = QCheckBox('Transparent (draw state underneath)', self.scr_interactive_box)
+        self.scr_transparent = QCheckBox('Show game underneath (transparent)', self.scr_interactive_box)
         self.scr_transparent.clicked.connect(lambda v: self._set_scr('transparent', bool(v), 'Toggle transparent', True))
         iaf.addRow(self.scr_transparent)
         self.scr_allow_back = QCheckBox('Allow Back key to close', self.scr_interactive_box)
         self.scr_allow_back.clicked.connect(lambda v: self._set_scr('allow_back', bool(v), 'Toggle allow back', True))
         iaf.addRow(self.scr_allow_back)
-        root.addWidget(self.scr_interactive_box)
+        gen_lay.addWidget(self.scr_interactive_box)
+        gen_lay.addStretch(1)
+        self.scr_tabs.addTab(_wrap_scroll(tab_gen, self.scr_tabs), 'General')
 
-        layout_box = QGroupBox('Responsive Layout', page)
-        lf = QFormLayout(layout_box)
-        lf.setSpacing(4)
+        # --- Tab 2: Layout (Pixel-Art Direct first, Responsive collapsible below) ---
+        tab_lay = QWidget(self.scr_tabs)
+        lay_col = QVBoxLayout(tab_lay)
 
-        self.scr_bounds = QComboBox(layout_box)
-        self.scr_bounds.addItems(BOUNDS_MODES)
-        self.scr_bounds.activated[str].connect(lambda v: self._set_scr('bounds_mode', v, 'Change bounds mode', True))
-        lf.addRow('Bounds', self.scr_bounds)
+        geo_grp = QGroupBox('Position & Size (Pixels)', tab_lay)
+        self._scr_pos_form = QFormLayout(geo_grp)
 
-        self.scr_h_align = QComboBox(layout_box)
-        self.scr_h_align.addItems(H_ALIGNMENTS)
-        self.scr_h_align.activated[str].connect(lambda v: self._set_scr_and_refresh_enabled('h_align', v, 'Change screen alignment'))
-        self.scr_v_align = QComboBox(layout_box)
-        self.scr_v_align.addItems(V_ALIGNMENTS)
-        self.scr_v_align.activated[str].connect(lambda v: self._set_scr_and_refresh_enabled('v_align', v, 'Change screen alignment'))
-        lf.addRow('Align', _pair_row(layout_box, 'H', self.scr_h_align, 'V', self.scr_v_align))
-
-        self.scr_x = _spin(-2048, 2048, layout_box)
-        self.scr_y = _spin(-2048, 2048, layout_box)
+        self.scr_x = _spin(-2048, 2048, geo_grp)
+        self.scr_y = _spin(-2048, 2048, geo_grp)
         self.scr_x.valueChanged.connect(lambda v: self._set_scr('x', int(v), 'Move screen', False))
         self.scr_y.valueChanged.connect(lambda v: self._set_scr('y', int(v), 'Move screen', False))
         self.scr_x.editingFinished.connect(lambda: self._commit_if_active('Move screen'))
         self.scr_y.editingFinished.connect(lambda: self._commit_if_active('Move screen'))
-        lf.addRow('Offset', _pair_row(layout_box, 'X', self.scr_x, 'Y', self.scr_y))
+        self._scr_pos_form.addRow('Position', _pair_row(geo_grp, 'X', self.scr_x, 'Y', self.scr_y))
 
-        self.scr_w = _spin(1, 4096, layout_box)
-        self.scr_w_mode = QComboBox(layout_box)
-        self.scr_w_mode.addItems(SCREEN_SIZE_MODES)
+        self.scr_w = _spin(1, 4096, geo_grp)
+        self.scr_w_mode = ComboBox(geo_grp)
+        _fill_labeled_combo(self.scr_w_mode, SCREEN_SIZE_MODES, _SIZE_MODE_LABELS)
         self.scr_w.valueChanged.connect(lambda v: self._set_scr('width', int(v), 'Resize screen', False))
         self.scr_w.editingFinished.connect(lambda: self._commit_if_active('Resize screen'))
-        self.scr_w_mode.activated[str].connect(lambda v: self._set_scr_and_refresh_enabled('width_mode', v, 'Change screen width mode'))
-        lf.addRow('Width', _pair_row(layout_box, '', self.scr_w, '', self.scr_w_mode))
+        self.scr_w_mode.activated.connect(lambda: self._set_scr_and_refresh_enabled('width_mode', self.scr_w_mode.currentData(), 'Change screen width mode'))
+        self._scr_w_row = _pair_row(geo_grp, '', self.scr_w, '', self.scr_w_mode)
+        self._scr_pos_form.addRow('Width', self._scr_w_row)
 
-        self.scr_h = _spin(1, 4096, layout_box)
-        self.scr_h_mode = QComboBox(layout_box)
-        self.scr_h_mode.addItems(SCREEN_SIZE_MODES)
+        self.scr_h = _spin(1, 4096, geo_grp)
+        self.scr_h_mode = ComboBox(geo_grp)
+        _fill_labeled_combo(self.scr_h_mode, SCREEN_SIZE_MODES, _SIZE_MODE_LABELS)
         self.scr_h.valueChanged.connect(lambda v: self._set_scr('height', int(v), 'Resize screen', False))
         self.scr_h.editingFinished.connect(lambda: self._commit_if_active('Resize screen'))
-        self.scr_h_mode.activated[str].connect(lambda v: self._set_scr_and_refresh_enabled('height_mode', v, 'Change screen height mode'))
-        lf.addRow('Height', _pair_row(layout_box, '', self.scr_h, '', self.scr_h_mode))
+        self.scr_h_mode.activated.connect(lambda: self._set_scr_and_refresh_enabled('height_mode', self.scr_h_mode.currentData(), 'Change screen height mode'))
+        self._scr_h_row = _pair_row(geo_grp, '', self.scr_h, '', self.scr_h_mode)
+        self._scr_pos_form.addRow('Height', self._scr_h_row)
 
-        self.scr_mr = _spin(-2048, 2048, layout_box)
-        self.scr_mb = _spin(-2048, 2048, layout_box)
+        self.scr_mr = _spin(-2048, 2048, geo_grp)
+        self.scr_mb = _spin(-2048, 2048, geo_grp)
         self.scr_mr.valueChanged.connect(lambda v: self._set_scr('margin_right', int(v), 'Edit screen margins', False))
         self.scr_mb.valueChanged.connect(lambda v: self._set_scr('margin_bottom', int(v), 'Edit screen margins', False))
         self.scr_mr.editingFinished.connect(lambda: self._commit_if_active('Edit screen margins'))
         self.scr_mb.editingFinished.connect(lambda: self._commit_if_active('Edit screen margins'))
-        lf.addRow('Margins', _pair_row(layout_box, 'R', self.scr_mr, 'B', self.scr_mb))
+        self._scr_margin_row = _pair_row(geo_grp, 'Right', self.scr_mr, 'Bottom', self.scr_mb)
+        self._scr_pos_form.addRow('Stretch Inset', self._scr_margin_row)
 
-        self.scr_px = _spin(0, 512, layout_box)
-        self.scr_py = _spin(0, 512, layout_box)
+        scr_align_bar = QuickAlignBar(geo_grp)
+        scr_align_bar.align_requested.connect(self.align_requested.emit)
+        self._scr_pos_form.addRow('Quick Align', scr_align_bar)
+
+        self._scr_resp_row = QWidget(geo_grp)
+        scr_resp_l = QHBoxLayout(self._scr_resp_row)
+        scr_resp_l.setContentsMargins(0, 0, 0, 0)
+        self.scr_resp_lbl = QLabel('', self._scr_resp_row)
+        scr_resp_l.addWidget(self.scr_resp_lbl, 1)
+        scr_fix_btn = QPushButton('Convert to Fixed px', self._scr_resp_row)
+        scr_fix_btn.setToolTip('Convert anchors/stretch to simple left/top pixel coordinates preserving visual position')
+        scr_fix_btn.clicked.connect(self.convert_screen_to_fixed_pixels)
+        scr_resp_l.addWidget(scr_fix_btn)
+        self._scr_pos_form.addRow(self._scr_resp_row)
+        lay_col.addWidget(geo_grp)
+
+        self.scr_resp_toggle = QCheckBox('Show Responsive & Auto-Layout (Advanced)', tab_lay)
+        lay_col.addWidget(self.scr_resp_toggle)
+
+        self._scr_resp_panel = QWidget(tab_lay)
+        scr_rp_lay = QVBoxLayout(self._scr_resp_panel)
+        scr_rp_lay.setContentsMargins(0, 0, 0, 0)
+
+        anc_grp = QGroupBox('Anchor & Bounds', self._scr_resp_panel)
+        anc_lay = QVBoxLayout(anc_grp)
+        self.scr_anchor = AnchorPickerWidget(anc_grp)
+        self.scr_anchor.anchor_changed.connect(self._on_scr_anchor_changed)
+        anc_lay.addWidget(self.scr_anchor)
+        anc_form = QFormLayout()
+        self.scr_bounds = ComboBox(anc_grp)
+        _fill_labeled_combo(self.scr_bounds, BOUNDS_MODES, _BOUNDS_LABELS)
+        self.scr_bounds.activated.connect(lambda: self._set_scr('bounds_mode', self.scr_bounds.currentData(), 'Change bounds mode', True))
+        anc_form.addRow('Anchor To', self.scr_bounds)
+        self.scr_px = _spin(0, 512, anc_grp)
+        self.scr_py = _spin(0, 512, anc_grp)
         self.scr_px.valueChanged.connect(lambda v: self._set_scr('pad_x', int(v), 'Edit screen padding', False))
         self.scr_py.valueChanged.connect(lambda v: self._set_scr('pad_y', int(v), 'Edit screen padding', False))
         self.scr_px.editingFinished.connect(lambda: self._commit_if_active('Edit screen padding'))
         self.scr_py.editingFinished.connect(lambda: self._commit_if_active('Edit screen padding'))
-        lf.addRow('Padding', _pair_row(layout_box, 'X', self.scr_px, 'Y', self.scr_py))
+        anc_form.addRow('Padding', _pair_row(anc_grp, 'X', self.scr_px, 'Y', self.scr_py))
+        anc_lay.addLayout(anc_form)
+        scr_rp_lay.addWidget(anc_grp)
 
-        self.scr_dw = _spin(32, 4096, layout_box)
-        self.scr_dh = _spin(32, 4096, layout_box)
-        self.scr_dw.valueChanged.connect(lambda v: self._set_scr('design_width', int(v), 'Edit design resolution', False))
-        self.scr_dh.valueChanged.connect(lambda v: self._set_scr('design_height', int(v), 'Edit design resolution', False))
-        self.scr_dw.editingFinished.connect(lambda: self._commit_if_active('Edit design resolution'))
-        self.scr_dh.editingFinished.connect(lambda: self._commit_if_active('Edit design resolution'))
-        lf.addRow('Design Ref', _pair_row(layout_box, 'W', self.scr_dw, 'H', self.scr_dh))
-        root.addWidget(layout_box)
+        flow_grp = QGroupBox('Child Layout', self._scr_resp_panel)
+        flow_v = QVBoxLayout(flow_grp)
+        self.scr_layout_seg = SegmentedControl(
+            [('none', 'Free'), ('list_v', 'Vertical'), ('list_h', 'Horizontal'), ('grid', 'Grid')],
+            flow_grp,
+        )
+        self.scr_layout_seg.value_changed.connect(lambda v: self._set_scr_and_refresh_enabled('layout_mode', v, 'Change screen layout mode'))
+        flow_v.addWidget(self.scr_layout_seg)
 
-        scr_flow = QGroupBox('Container Flow', page)
-        sff = QFormLayout(scr_flow)
-        sff.setSpacing(4)
-        self.scr_layout_mode = QComboBox(scr_flow)
-        self.scr_layout_mode.addItems(LAYOUT_MODES)
-        self.scr_layout_mode.activated[str].connect(lambda v: self._set_scr_and_refresh_enabled('layout_mode', v, 'Change screen layout mode'))
-        sff.addRow('Mode', self.scr_layout_mode)
+        self._scr_flow_form = QFormLayout()
+        flow_v.addLayout(self._scr_flow_form)
 
-        self.scr_sp_x = _spin(-256, 256, scr_flow)
-        self.scr_sp_y = _spin(-256, 256, scr_flow)
+        self.scr_sp_x = _spin(-256, 256, flow_grp)
+        self.scr_sp_y = _spin(-256, 256, flow_grp)
         self.scr_sp_x.valueChanged.connect(lambda v: self._set_scr('spacing_x', int(v), 'Edit spacing', False))
         self.scr_sp_y.valueChanged.connect(lambda v: self._set_scr('spacing_y', int(v), 'Edit spacing', False))
         self.scr_sp_x.editingFinished.connect(lambda: self._commit_if_active('Edit spacing'))
         self.scr_sp_y.editingFinished.connect(lambda: self._commit_if_active('Edit spacing'))
-        sff.addRow('Spacing', _pair_row(scr_flow, 'X', self.scr_sp_x, 'Y', self.scr_sp_y))
+        self._scr_sp_row = _pair_row(flow_grp, 'X', self.scr_sp_x, 'Y', self.scr_sp_y)
+        self._scr_flow_form.addRow('Gap', self._scr_sp_row)
 
-        self.scr_grid_cols = _opt_spin(0, 64, scr_flow, 'Auto')
+        self.scr_grid_cols = _opt_spin(0, 64, flow_grp, 'Auto')
         self.scr_grid_cols.valueChanged.connect(lambda v: self._set_scr('grid_columns', int(v), 'Edit grid columns', False))
         self.scr_grid_cols.editingFinished.connect(lambda: self._commit_if_active('Edit grid columns'))
-        sff.addRow('Grid Cols', self.scr_grid_cols)
+        self._scr_flow_form.addRow('Columns', self.scr_grid_cols)
 
-        self.scr_cell_w = _opt_spin(0, 1024, scr_flow, 'Auto')
-        self.scr_cell_h = _opt_spin(0, 1024, scr_flow, 'Auto')
+        self.scr_cell_w = _opt_spin(0, 1024, flow_grp, 'Auto')
+        self.scr_cell_h = _opt_spin(0, 1024, flow_grp, 'Auto')
         self.scr_cell_w.valueChanged.connect(lambda v: self._set_scr('grid_cell_w', int(v), 'Edit grid cell size', False))
         self.scr_cell_h.valueChanged.connect(lambda v: self._set_scr('grid_cell_h', int(v), 'Edit grid cell size', False))
         self.scr_cell_w.editingFinished.connect(lambda: self._commit_if_active('Edit grid cell size'))
         self.scr_cell_h.editingFinished.connect(lambda: self._commit_if_active('Edit grid cell size'))
-        sff.addRow('Cell Size', _pair_row(scr_flow, 'W', self.scr_cell_w, 'H', self.scr_cell_h))
-        root.addWidget(scr_flow)
+        self._scr_cell_row = _pair_row(flow_grp, 'W', self.scr_cell_w, 'H', self.scr_cell_h)
+        self._scr_flow_form.addRow('Cell Size', self._scr_cell_row)
+        scr_rp_lay.addWidget(flow_grp)
 
-        self.scr_ov_box = QGroupBox('Resolution Overrides', page)
-        ov_lay = QVBoxLayout(self.scr_ov_box)
-        ov_lay.setSpacing(4)
-        self.scr_ov_list = QListWidget(self.scr_ov_box)
-        self.scr_ov_list.setMaximumHeight(110)
+        self.scr_resp_toggle.toggled.connect(self._scr_resp_panel.setVisible)
+        self._scr_resp_panel.setVisible(False)
+        lay_col.addWidget(self._scr_resp_panel)
+        lay_col.addStretch(1)
+        self.scr_tabs.addTab(_wrap_scroll(tab_lay, self.scr_tabs), 'Layout')
+
+        # --- Tab 3: Overrides & Advanced ---
+        tab_ov = QWidget(self.scr_tabs)
+        ov_col = QVBoxLayout(tab_ov)
+
+        adv_grp = QGroupBox('Condition & Metadata', tab_ov)
+        af = QFormLayout(adv_grp)
+        self.scr_condition = QLineEdit(adv_grp)
+        self.scr_condition.setPlaceholderText('Optional Python condition')
+        self.scr_condition.textEdited.connect(lambda v: self._set_scr('condition', v, 'Edit screen condition', False))
+        self.scr_condition.editingFinished.connect(lambda: self._commit_if_active('Edit screen condition'))
+        af.addRow(
+            'Show If',
+            attach_variable_picker(
+                adv_grp, self.scr_condition, self._context_provider, as_template=False,
+                on_inserted=lambda: self._set_scr('condition', self.scr_condition.text(), 'Edit screen condition', True),
+            ),
+        )
+
+        self.scr_desc = QLineEdit(adv_grp)
+        self.scr_desc.setPlaceholderText('Notes')
+        self.scr_desc.textEdited.connect(lambda v: self._set_scr('desc', v, 'Edit screen description', False))
+        self.scr_desc.editingFinished.connect(lambda: self._commit_if_active('Edit screen description'))
+        af.addRow('Notes', self.scr_desc)
+
+        self.scr_dw = _spin(32, 4096, adv_grp)
+        self.scr_dh = _spin(32, 4096, adv_grp)
+        self.scr_dw.valueChanged.connect(lambda v: self._set_scr('design_width', int(v), 'Edit design resolution', False))
+        self.scr_dh.valueChanged.connect(lambda v: self._set_scr('design_height', int(v), 'Edit design resolution', False))
+        self.scr_dw.editingFinished.connect(lambda: self._commit_if_active('Edit design resolution'))
+        self.scr_dh.editingFinished.connect(lambda: self._commit_if_active('Edit design resolution'))
+        af.addRow('Design Size', _pair_row(adv_grp, 'W', self.scr_dw, 'H', self.scr_dh))
+        ov_col.addWidget(adv_grp)
+
+        ov_grp = QGroupBox('Resolution Overrides', tab_ov)
+        ov_lay = QVBoxLayout(ov_grp)
+        self.scr_ov_list = QListWidget(ov_grp)
+        self.scr_ov_list.setMaximumHeight(120)
         self.scr_ov_list.itemDoubleClicked.connect(lambda _item: self._edit_override())
         self.scr_ov_list.currentRowChanged.connect(lambda _r: self._update_override_buttons())
         ov_lay.addWidget(self.scr_ov_list)
+
         ov_btns = QHBoxLayout()
-        ov_btns.setSpacing(4)
-        self.ov_add_btn = QPushButton('Add', self.scr_ov_box)
-        self.ov_edit_btn = QPushButton('Edit', self.scr_ov_box)
-        self.ov_del_btn = QPushButton('Del', self.scr_ov_box)
+        self.ov_add_btn = QPushButton('Add', ov_grp)
+        self.ov_add_btn.setIcon(lt_icon('plus'))
+        self.ov_edit_btn = QPushButton('Edit', ov_grp)
+        self.ov_edit_btn.setIcon(lt_icon('edit'))
+        self.ov_del_btn = QPushButton('Remove', ov_grp)
+        self.ov_del_btn.setIcon(lt_icon('x'))
         self.ov_add_btn.clicked.connect(self._add_override)
         self.ov_edit_btn.clicked.connect(self._edit_override)
         self.ov_del_btn.clicked.connect(self._delete_override)
@@ -528,142 +708,80 @@ class UIInspector(QScrollArea):
         ov_btns.addWidget(self.ov_edit_btn)
         ov_btns.addWidget(self.ov_del_btn)
         ov_lay.addLayout(ov_btns)
-        root.addWidget(self.scr_ov_box)
+        ov_col.addWidget(ov_grp)
+        ov_col.addStretch(1)
+        self.scr_tabs.addTab(_wrap_scroll(tab_ov, self.scr_tabs), 'Overrides')
 
-        root.addStretch(1)
         return page
 
+    # ------------------------------------------------------------------
+    # Element Page — Compact LT Header + QTabWidget: [ Properties | Layout | Advanced ]
+    # ------------------------------------------------------------------
     def _build_element_page(self) -> QWidget:
         page = QWidget(self._stack)
         root = QVBoxLayout(page)
-        root.setContentsMargins(6, 6, 6, 6)
-        root.setSpacing(8)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(4)
 
-        common = QGroupBox('Element', page)
-        cf = QFormLayout(common)
-        cf.setSpacing(4)
+        # Native header row (no webby card styling)
+        hdr = QWidget(page)
+        hdr_lay = QVBoxLayout(hdr)
+        hdr_lay.setContentsMargins(4, 2, 4, 2)
+        hdr_lay.setSpacing(4)
 
-        self.el_type_label = QLabel('', common)
-        cf.addRow('Type', self.el_type_label)
+        top_row = QHBoxLayout()
+        top_row.setSpacing(4)
+        self.el_icon_lbl = QLabel(hdr)
+        self.el_icon_lbl.setFixedSize(16, 16)
+        top_row.addWidget(self.el_icon_lbl)
 
-        self.el_nid = QLineEdit(common)
-        self.el_nid.editingFinished.connect(self._on_elem_nid_finished)
-        cf.addRow('ID', self.el_nid)
+        self.el_type_label = QLabel('', hdr)
+        top_row.addWidget(self.el_type_label, 1)
 
-        self.el_visible = QCheckBox('Visible', common)
+        self.el_visible = QCheckBox('Visible', hdr)
         self.el_visible.clicked.connect(lambda v: self._set_el('visible', bool(v), 'Toggle visibility', True))
-        cf.addRow(self.el_visible)
+        top_row.addWidget(self.el_visible)
 
-        self.el_opacity = QDoubleSpinBox(common)
-        self.el_opacity.setRange(0.0, 1.0)
-        self.el_opacity.setSingleStep(0.05)
-        self.el_opacity.setDecimals(2)
-        self.el_opacity.valueChanged.connect(lambda v: self._set_el('opacity', float(v), 'Edit opacity', False))
-        self.el_opacity.editingFinished.connect(lambda: self._commit_if_active('Edit opacity'))
-        cf.addRow('Opacity', self.el_opacity)
+        dup_btn = QPushButton(hdr)
+        dup_btn.setIcon(lt_icon('duplicate'))
+        dup_btn.setMaximumWidth(28)
+        dup_btn.setToolTip('Duplicate layer (Ctrl+D)')
+        dup_btn.clicked.connect(self.duplicate_requested.emit)
+        top_row.addWidget(dup_btn)
 
-        self.el_condition = QLineEdit(common)
-        self.el_condition.setPlaceholderText('e.g. current_hp is None')
-        self.el_condition.textEdited.connect(lambda v: self._set_el('condition', v, 'Edit condition', False))
-        self.el_condition.editingFinished.connect(lambda: self._commit_if_active('Edit condition'))
-        cf.addRow('Condition', self.el_condition)
+        del_btn = QPushButton(hdr)
+        del_btn.setIcon(lt_icon('x'))
+        del_btn.setMaximumWidth(28)
+        del_btn.setToolTip('Delete layer (Del)')
+        del_btn.clicked.connect(self.delete_requested.emit)
+        top_row.addWidget(del_btn)
+        hdr_lay.addLayout(top_row)
 
-        self.el_help = QLineEdit(common)
-        self.el_help.setPlaceholderText('Tooltip / Info text (optional)')
-        self.el_help.textEdited.connect(lambda v: self._set_el('help_text', v, 'Edit help text', False))
-        self.el_help.editingFinished.connect(lambda: self._commit_if_active('Edit help text'))
-        cf.addRow('Help Text', self.el_help)
-        root.addWidget(common)
+        id_row = QHBoxLayout()
+        id_row.setSpacing(6)
+        id_row.addWidget(QLabel('ID:', hdr))
+        self.el_nid = QLineEdit(hdr)
+        self.el_nid.editingFinished.connect(self._on_elem_nid_finished)
+        id_row.addWidget(self.el_nid, 1)
+        hdr_lay.addLayout(id_row)
+        root.addWidget(hdr)
 
-        layout_box = QGroupBox('Layout', page)
-        lf = QFormLayout(layout_box)
-        lf.setSpacing(4)
+        self.el_error_label = QLabel('', page)
+        self.el_error_label.setWordWrap(True)
+        self.el_error_label.setStyleSheet('color: #ff6b6b;')
+        self.el_error_label.hide()
+        root.addWidget(self.el_error_label)
 
-        self.el_h_align = QComboBox(layout_box)
-        self.el_h_align.addItems(H_ALIGNMENTS)
-        self.el_h_align.activated[str].connect(lambda v: self._set_el_and_refresh_enabled('h_align', v, 'Change alignment'))
-        self.el_v_align = QComboBox(layout_box)
-        self.el_v_align.addItems(V_ALIGNMENTS)
-        self.el_v_align.activated[str].connect(lambda v: self._set_el_and_refresh_enabled('v_align', v, 'Change alignment'))
-        lf.addRow('Align', _pair_row(layout_box, 'H', self.el_h_align, 'V', self.el_v_align))
+        root.addWidget(QHLine())
 
-        self.el_pos_unit = QComboBox(layout_box)
-        self.el_pos_unit.addItems(POS_UNITS)
-        self.el_pos_unit.activated[str].connect(lambda v: self._set_el('pos_unit', v, 'Change position unit', True))
-        lf.addRow('Pos Unit', self.el_pos_unit)
+        self.el_tabs = QTabWidget(page)
+        self.el_tabs.setUsesScrollButtons(False)
+        root.addWidget(self.el_tabs, 1)
 
-        self.el_x = _spin(-2048, 2048, layout_box)
-        self.el_y = _spin(-2048, 2048, layout_box)
-        self.el_x.valueChanged.connect(lambda v: self._set_el('x', int(v), 'Move element', False))
-        self.el_y.valueChanged.connect(lambda v: self._set_el('y', int(v), 'Move element', False))
-        self.el_x.editingFinished.connect(lambda: self._commit_if_active('Move element'))
-        self.el_y.editingFinished.connect(lambda: self._commit_if_active('Move element'))
-        lf.addRow('Offset', _pair_row(layout_box, 'X', self.el_x, 'Y', self.el_y))
-
-        self.el_w = _spin(0, 4096, layout_box)
-        self.el_w_mode = QComboBox(layout_box)
-        self.el_w_mode.addItems(SIZE_MODES)
-        self.el_w.valueChanged.connect(lambda v: self._set_el('width', int(v), 'Resize element', False))
-        self.el_w.editingFinished.connect(lambda: self._commit_if_active('Resize element'))
-        self.el_w_mode.activated[str].connect(lambda v: self._set_el_and_refresh_enabled('width_mode', v, 'Change width mode'))
-        lf.addRow('Width', _pair_row(layout_box, '', self.el_w, '', self.el_w_mode))
-
-        self.el_h = _spin(0, 4096, layout_box)
-        self.el_h_mode = QComboBox(layout_box)
-        self.el_h_mode.addItems(SIZE_MODES)
-        self.el_h.valueChanged.connect(lambda v: self._set_el('height', int(v), 'Resize element', False))
-        self.el_h.editingFinished.connect(lambda: self._commit_if_active('Resize element'))
-        self.el_h_mode.activated[str].connect(lambda v: self._set_el_and_refresh_enabled('height_mode', v, 'Change height mode'))
-        lf.addRow('Height', _pair_row(layout_box, '', self.el_h, '', self.el_h_mode))
-
-        self.el_mr = _spin(-2048, 2048, layout_box)
-        self.el_mb = _spin(-2048, 2048, layout_box)
-        self.el_mr.valueChanged.connect(lambda v: self._set_el('margin_right', int(v), 'Edit margins', False))
-        self.el_mb.valueChanged.connect(lambda v: self._set_el('margin_bottom', int(v), 'Edit margins', False))
-        self.el_mr.editingFinished.connect(lambda: self._commit_if_active('Edit margins'))
-        self.el_mb.editingFinished.connect(lambda: self._commit_if_active('Edit margins'))
-        lf.addRow('Margins', _pair_row(layout_box, 'R', self.el_mr, 'B', self.el_mb))
-
-        self.el_px = _spin(0, 512, layout_box)
-        self.el_py = _spin(0, 512, layout_box)
-        self.el_px.valueChanged.connect(lambda v: self._set_el('pad_x', int(v), 'Edit padding', False))
-        self.el_py.valueChanged.connect(lambda v: self._set_el('pad_y', int(v), 'Edit padding', False))
-        self.el_px.editingFinished.connect(lambda: self._commit_if_active('Edit padding'))
-        self.el_py.editingFinished.connect(lambda: self._commit_if_active('Edit padding'))
-        lf.addRow('Padding', _pair_row(layout_box, 'X', self.el_px, 'Y', self.el_py))
-        root.addWidget(layout_box)
-
-        self.el_flow_box = QGroupBox('Container Flow', page)
-        eff = QFormLayout(self.el_flow_box)
-        eff.setSpacing(4)
-        self.el_layout_mode = QComboBox(self.el_flow_box)
-        self.el_layout_mode.addItems(LAYOUT_MODES)
-        self.el_layout_mode.activated[str].connect(lambda v: self._set_el_and_refresh_enabled('layout_mode', v, 'Change layout mode'))
-        eff.addRow('Mode', self.el_layout_mode)
-
-        self.el_sp_x = _spin(-256, 256, self.el_flow_box)
-        self.el_sp_y = _spin(-256, 256, self.el_flow_box)
-        self.el_sp_x.valueChanged.connect(lambda v: self._set_el('spacing_x', int(v), 'Edit spacing', False))
-        self.el_sp_y.valueChanged.connect(lambda v: self._set_el('spacing_y', int(v), 'Edit spacing', False))
-        self.el_sp_x.editingFinished.connect(lambda: self._commit_if_active('Edit spacing'))
-        self.el_sp_y.editingFinished.connect(lambda: self._commit_if_active('Edit spacing'))
-        eff.addRow('Spacing', _pair_row(self.el_flow_box, 'X', self.el_sp_x, 'Y', self.el_sp_y))
-
-        self.el_grid_cols = _opt_spin(0, 64, self.el_flow_box, 'Auto')
-        self.el_grid_cols.valueChanged.connect(lambda v: self._set_el('grid_columns', int(v), 'Edit grid columns', False))
-        self.el_grid_cols.editingFinished.connect(lambda: self._commit_if_active('Edit grid columns'))
-        eff.addRow('Grid Cols', self.el_grid_cols)
-
-        self.el_cell_w = _opt_spin(0, 1024, self.el_flow_box)
-        self.el_cell_h = _opt_spin(0, 1024, self.el_flow_box)
-        self.el_cell_w.valueChanged.connect(lambda v: self._set_el('grid_cell_w', int(v), 'Edit grid cell size', False))
-        self.el_cell_h.valueChanged.connect(lambda v: self._set_el('grid_cell_h', int(v), 'Edit grid cell size', False))
-        self.el_cell_w.editingFinished.connect(lambda: self._commit_if_active('Edit grid cell size'))
-        self.el_cell_h.editingFinished.connect(lambda: self._commit_if_active('Edit grid cell size'))
-        eff.addRow('Cell Size', _pair_row(self.el_flow_box, 'W', self.el_cell_w, 'H', self.el_cell_h))
-        root.addWidget(self.el_flow_box)
-
-        self._type_stack = QStackedWidget(page)
+        # --- Tab 1: Properties (Content & Style) ---
+        tab_props = QWidget(self.el_tabs)
+        props_lay = QVBoxLayout(tab_props)
+        self._type_stack = _AutoSizeStackedWidget(tab_props)
         self._type_pages = {
             'panel': self._build_panel_props(),
             'sprite': self._build_sprite_props(),
@@ -681,29 +799,209 @@ class UIInspector(QScrollArea):
         }
         for w in self._type_pages.values():
             self._type_stack.addWidget(w)
-        root.addWidget(self._type_stack)
+        props_lay.addWidget(self._type_stack)
+        props_lay.addStretch(1)
+        self.el_tabs.addTab(_wrap_scroll(tab_props, self.el_tabs), 'Properties')
 
-        self.el_error_label = QLabel('', page)
-        self.el_error_label.setWordWrap(True)
-        self.el_error_label.setStyleSheet('color: #ff6b6b; font-size: 9pt;')
-        self.el_error_label.hide()
-        root.addWidget(self.el_error_label)
+        # --- Tab 2: Layout (Pixel-Art Direct first, Responsive collapsible below) ---
+        tab_lay = QWidget(self.el_tabs)
+        lay_col = QVBoxLayout(tab_lay)
 
-        root.addStretch(1)
+        geo_grp = QGroupBox('Position & Size (Pixels)', tab_lay)
+        self._el_pos_form = QFormLayout(geo_grp)
+
+        self.el_x = _spin(-2048, 2048, geo_grp)
+        self.el_y = _spin(-2048, 2048, geo_grp)
+        self.el_x.valueChanged.connect(lambda v: self._set_el('x', int(v), 'Move element', False))
+        self.el_y.valueChanged.connect(lambda v: self._set_el('y', int(v), 'Move element', False))
+        self.el_x.editingFinished.connect(lambda: self._commit_if_active('Move element'))
+        self.el_y.editingFinished.connect(lambda: self._commit_if_active('Move element'))
+        self._el_pos_form.addRow('Position', _pair_row(geo_grp, 'X', self.el_x, 'Y', self.el_y))
+
+        self.el_w = _spin(0, 4096, geo_grp)
+        self.el_w_mode = ComboBox(geo_grp)
+        _fill_labeled_combo(self.el_w_mode, SIZE_MODES, _SIZE_MODE_LABELS)
+        self.el_w.valueChanged.connect(lambda v: self._set_el('width', int(v), 'Resize element', False))
+        self.el_w.editingFinished.connect(lambda: self._commit_if_active('Resize element'))
+        self.el_w_mode.activated.connect(lambda: self._set_el_and_refresh_enabled('width_mode', self.el_w_mode.currentData(), 'Change width mode'))
+        self._el_w_row = _pair_row(geo_grp, '', self.el_w, '', self.el_w_mode)
+        self._el_pos_form.addRow('Width', self._el_w_row)
+
+        self.el_h = _spin(0, 4096, geo_grp)
+        self.el_h_mode = ComboBox(geo_grp)
+        _fill_labeled_combo(self.el_h_mode, SIZE_MODES, _SIZE_MODE_LABELS)
+        self.el_h.valueChanged.connect(lambda v: self._set_el('height', int(v), 'Resize element', False))
+        self.el_h.editingFinished.connect(lambda: self._commit_if_active('Resize element'))
+        self.el_h_mode.activated.connect(lambda: self._set_el_and_refresh_enabled('height_mode', self.el_h_mode.currentData(), 'Change height mode'))
+        self._el_h_row = _pair_row(geo_grp, '', self.el_h, '', self.el_h_mode)
+        self._el_pos_form.addRow('Height', self._el_h_row)
+
+        self.el_mr = _spin(-2048, 2048, geo_grp)
+        self.el_mb = _spin(-2048, 2048, geo_grp)
+        self.el_mr.valueChanged.connect(lambda v: self._set_el('margin_right', int(v), 'Edit margins', False))
+        self.el_mb.valueChanged.connect(lambda v: self._set_el('margin_bottom', int(v), 'Edit margins', False))
+        self.el_mr.editingFinished.connect(lambda: self._commit_if_active('Edit margins'))
+        self.el_mb.editingFinished.connect(lambda: self._commit_if_active('Edit margins'))
+        self._el_margin_row = _pair_row(geo_grp, 'Right', self.el_mr, 'Bottom', self.el_mb)
+        self._el_pos_form.addRow('Stretch Inset', self._el_margin_row)
+
+        el_align_bar = QuickAlignBar(geo_grp)
+        el_align_bar.align_requested.connect(self.align_requested.emit)
+        self._el_pos_form.addRow('Quick Align', el_align_bar)
+
+        self._el_resp_row = QWidget(geo_grp)
+        el_resp_l = QHBoxLayout(self._el_resp_row)
+        el_resp_l.setContentsMargins(0, 0, 0, 0)
+        self.el_resp_lbl = QLabel('', self._el_resp_row)
+        el_resp_l.addWidget(self.el_resp_lbl, 1)
+        el_fix_btn = QPushButton('Convert to Fixed px', self._el_resp_row)
+        el_fix_btn.setToolTip('Convert anchors/stretch to simple left/top pixel coordinates preserving visual position')
+        el_fix_btn.clicked.connect(self.convert_element_to_fixed_pixels)
+        el_resp_l.addWidget(el_fix_btn)
+        self._el_pos_form.addRow(self._el_resp_row)
+        lay_col.addWidget(geo_grp)
+
+        self.el_resp_toggle = QCheckBox('Show Responsive & Auto-Layout (Advanced)', tab_lay)
+        lay_col.addWidget(self.el_resp_toggle)
+
+        self._el_resp_panel = QWidget(tab_lay)
+        el_rp_lay = QVBoxLayout(self._el_resp_panel)
+        el_rp_lay.setContentsMargins(0, 0, 0, 0)
+
+        anc_grp = QGroupBox('Anchor & Padding', self._el_resp_panel)
+        anc_lay = QVBoxLayout(anc_grp)
+        self.el_anchor = AnchorPickerWidget(anc_grp)
+        self.el_anchor.anchor_changed.connect(self._on_el_anchor_changed)
+        anc_lay.addWidget(self.el_anchor)
+        self._el_pad_form = QFormLayout()
+        self.el_px = _spin(0, 512, anc_grp)
+        self.el_py = _spin(0, 512, anc_grp)
+        self.el_px.valueChanged.connect(lambda v: self._set_el('pad_x', int(v), 'Edit padding', False))
+        self.el_py.valueChanged.connect(lambda v: self._set_el('pad_y', int(v), 'Edit padding', False))
+        self.el_px.editingFinished.connect(lambda: self._commit_if_active('Edit padding'))
+        self.el_py.editingFinished.connect(lambda: self._commit_if_active('Edit padding'))
+        self._el_pad_row = _pair_row(anc_grp, 'X', self.el_px, 'Y', self.el_py)
+        self._el_pad_form.addRow('Inner Padding', self._el_pad_row)
+        anc_lay.addLayout(self._el_pad_form)
+        el_rp_lay.addWidget(anc_grp)
+
+        self.el_flow_grp = QGroupBox('Child Layout', self._el_resp_panel)
+        flow_v = QVBoxLayout(self.el_flow_grp)
+        self.el_layout_seg = SegmentedControl(
+            [('none', 'Free'), ('list_v', 'Vertical'), ('list_h', 'Horizontal'), ('grid', 'Grid')],
+            self.el_flow_grp,
+        )
+        self.el_layout_seg.value_changed.connect(lambda v: self._set_el_and_refresh_enabled('layout_mode', v, 'Change layout mode'))
+        flow_v.addWidget(self.el_layout_seg)
+
+        self._el_flow_form = QFormLayout()
+        flow_v.addLayout(self._el_flow_form)
+
+        self.el_sp_x = _spin(-256, 256, self.el_flow_grp)
+        self.el_sp_y = _spin(-256, 256, self.el_flow_grp)
+        self.el_sp_x.valueChanged.connect(lambda v: self._set_el('spacing_x', int(v), 'Edit spacing', False))
+        self.el_sp_y.valueChanged.connect(lambda v: self._set_el('spacing_y', int(v), 'Edit spacing', False))
+        self.el_sp_x.editingFinished.connect(lambda: self._commit_if_active('Edit spacing'))
+        self.el_sp_y.editingFinished.connect(lambda: self._commit_if_active('Edit spacing'))
+        self._el_sp_row = _pair_row(self.el_flow_grp, 'X', self.el_sp_x, 'Y', self.el_sp_y)
+        self._el_flow_form.addRow('Gap', self._el_sp_row)
+
+        self.el_grid_cols = _opt_spin(0, 64, self.el_flow_grp, 'Auto')
+        self.el_grid_cols.valueChanged.connect(lambda v: self._set_el('grid_columns', int(v), 'Edit grid columns', False))
+        self.el_grid_cols.editingFinished.connect(lambda: self._commit_if_active('Edit grid columns'))
+        self._el_flow_form.addRow('Columns', self.el_grid_cols)
+
+        self.el_cell_w = _opt_spin(0, 1024, self.el_flow_grp, 'Auto')
+        self.el_cell_h = _opt_spin(0, 1024, self.el_flow_grp, 'Auto')
+        self.el_cell_w.valueChanged.connect(lambda v: self._set_el('grid_cell_w', int(v), 'Edit grid cell size', False))
+        self.el_cell_h.valueChanged.connect(lambda v: self._set_el('grid_cell_h', int(v), 'Edit grid cell size', False))
+        self.el_cell_w.editingFinished.connect(lambda: self._commit_if_active('Edit grid cell size'))
+        self.el_cell_h.editingFinished.connect(lambda: self._commit_if_active('Edit grid cell size'))
+        self._el_cell_row = _pair_row(self.el_flow_grp, 'W', self.el_cell_w, 'H', self.el_cell_h)
+        self._el_flow_form.addRow('Cell Size', self._el_cell_row)
+        el_rp_lay.addWidget(self.el_flow_grp)
+
+        self.el_resp_toggle.toggled.connect(self._el_resp_panel.setVisible)
+        self._el_resp_panel.setVisible(False)
+        lay_col.addWidget(self._el_resp_panel)
+        lay_col.addStretch(1)
+        self.el_tabs.addTab(_wrap_scroll(tab_lay, self.el_tabs), 'Layout')
+
+        # --- Tab 3: Advanced ---
+        tab_adv = QWidget(self.el_tabs)
+        adv_col = QVBoxLayout(tab_adv)
+        adv_grp = QGroupBox('Dynamic & Behavior', tab_adv)
+        self._el_adv_form = QFormLayout(adv_grp)
+
+        self.el_opacity = QDoubleSpinBox(adv_grp)
+        self.el_opacity.setRange(0.0, 1.0)
+        self.el_opacity.setSingleStep(0.05)
+        self.el_opacity.setDecimals(2)
+        self.el_opacity.valueChanged.connect(lambda v: self._set_el('opacity', float(v), 'Edit opacity', False))
+        self.el_opacity.editingFinished.connect(lambda: self._commit_if_active('Edit opacity'))
+        self._el_adv_form.addRow('Opacity', self.el_opacity)
+
+        self.el_condition = QLineEdit(adv_grp)
+        self.el_condition.setPlaceholderText('e.g. current_hp is not None')
+        self.el_condition.textEdited.connect(lambda v: self._set_el('condition', v, 'Edit condition', False))
+        self.el_condition.editingFinished.connect(lambda: self._commit_if_active('Edit condition'))
+        self._el_adv_form.addRow(
+            'Show If',
+            attach_variable_picker(
+                adv_grp, self.el_condition, self._context_provider, as_template=False,
+                on_inserted=lambda: self._set_el('condition', self.el_condition.text(), 'Edit condition', True),
+            ),
+        )
+
+        self.el_help = QLineEdit(adv_grp)
+        self.el_help.setPlaceholderText('R-button Info tooltip text (optional)')
+        self.el_help.textEdited.connect(lambda v: self._set_el('help_text', v, 'Edit help text', False))
+        self.el_help.editingFinished.connect(lambda: self._commit_if_active('Edit help text'))
+        self._el_adv_form.addRow(
+            'Info Tooltip',
+            attach_variable_picker(
+                adv_grp, self.el_help, self._context_provider, as_template=True,
+                on_inserted=lambda: self._set_el('help_text', self.el_help.text(), 'Edit help text', True),
+            ),
+        )
+
+        self.el_pos_unit = ComboBox(adv_grp)
+        _fill_labeled_combo(self.el_pos_unit, POS_UNITS, {'px': 'Pixels (px)', 'percent': 'Percent (%)'})
+        self.el_pos_unit.activated.connect(lambda: self._set_el('pos_unit', self.el_pos_unit.currentData(), 'Change position unit', True))
+        self._el_adv_form.addRow('Position Unit', self.el_pos_unit)
+
+        self.txt_color_expr = QLineEdit(adv_grp)
+        self.txt_color_expr.setPlaceholderText("e.g. stat_color(entry['nid'])")
+        self.txt_color_expr.textEdited.connect(lambda v: self._set_el('color_expr', v, 'Edit color expr', False))
+        self.txt_color_expr.editingFinished.connect(lambda: self._commit_if_active('Edit color expr'))
+        self._txt_color_expr_wrap = attach_variable_picker(
+            adv_grp, self.txt_color_expr, self._context_provider, as_template=False,
+            on_inserted=lambda: self._set_el('color_expr', self.txt_color_expr.text(), 'Edit color expr', True),
+        )
+        self._el_adv_form.addRow('Dynamic Color', self._txt_color_expr_wrap)
+
+        adv_col.addWidget(adv_grp)
+        adv_col.addStretch(1)
+        self.el_tabs.addTab(_wrap_scroll(tab_adv, self.el_tabs), 'Advanced')
+
         return page
 
+    # ------------------------------------------------------------------
+    # Per-Type Content Builders (Native QGroupBox + QFormLayout)
+    # ------------------------------------------------------------------
     def _build_panel_props(self) -> QWidget:
         box = QGroupBox('Panel', self._type_stack)
         f = QFormLayout(box)
-        f.setSpacing(4)
+        self._pan_form = f
+
         self.pan_sprite = SpriteSelectorWidget(self._res, box)
         self.pan_sprite.value_changed.connect(lambda v, c: self._set_el('sprite', v or None, 'Edit panel sprite', c))
-        f.addRow('Sprite', self.pan_sprite)
+        f.addRow('Background', self.pan_sprite)
 
-        self.pan_scale = QComboBox(box)
-        self.pan_scale.addItems(PANEL_SCALE_MODES)
-        self.pan_scale.activated[str].connect(lambda v: self._set_el_and_refresh_enabled('scale_mode', v, 'Change panel scale'))
-        f.addRow('Scale Mode', self.pan_scale)
+        self.pan_scale = ComboBox(box)
+        _fill_labeled_combo(self.pan_scale, PANEL_SCALE_MODES, _PANEL_SCALE_LABELS)
+        self.pan_scale.activated.connect(lambda: self._set_el_and_refresh_enabled('scale_mode', self.pan_scale.currentData(), 'Change panel scale'))
+        f.addRow('Style', self.pan_scale)
 
         self.pan_sl = _spin(0, 1024, box)
         self.pan_sr = _spin(0, 1024, box)
@@ -712,46 +1010,48 @@ class UIInspector(QScrollArea):
         for attr, sb in (('slice_l', self.pan_sl), ('slice_r', self.pan_sr), ('slice_t', self.pan_st), ('slice_b', self.pan_sb)):
             sb.valueChanged.connect(lambda v, a=attr: self._set_el(a, int(v), 'Edit custom slice', False))
             sb.editingFinished.connect(lambda: self._commit_if_active('Edit custom slice'))
-        f.addRow('Slice px', _quad_row(box, ('L', self.pan_sl), ('R', self.pan_sr), ('T', self.pan_st), ('B', self.pan_sb)))
+        self._pan_slice_row = _quad_row(box, ('L', self.pan_sl), ('R', self.pan_sr), ('T', self.pan_st), ('B', self.pan_sb))
+        f.addRow('Slice Borders', self._pan_slice_row)
 
         self.pan_color = ColorButton(box)
         self.pan_color.color_changed.connect(lambda v: self._set_el('bg_color', v, 'Edit panel color', True))
-        f.addRow('Solid Color', self.pan_color)
+        f.addRow('Fill Color', self.pan_color)
 
-        self.pan_gems = QComboBox(box)
+        self.pan_gems = ComboBox(box)
         self.pan_gems.addItems(GEM_MODES)
         self.pan_gems.activated[str].connect(lambda v: self._set_el_and_refresh_enabled('gems', v, 'Change panel gems'))
-        self.pan_gem_type = QComboBox(box)
+        self.pan_gem_type = ComboBox(box)
         self.pan_gem_type.addItems(GEM_TYPES)
         self.pan_gem_type.activated[str].connect(lambda v: self._set_el('gem_type', v, 'Change gem type', True))
         f.addRow('Ornate Gems', _pair_row(box, '', self.pan_gems, '', self.pan_gem_type))
 
         self.pan_shimmer = SpriteSelectorWidget(self._res, box)
         self.pan_shimmer.value_changed.connect(lambda v, c: self._set_el('shimmer', v, 'Edit panel shimmer', c))
-        f.addRow('Shimmer', self.pan_shimmer)
+        f.addRow('Corner Detail', self.pan_shimmer)
         return box
 
     def _build_sprite_props(self) -> QWidget:
         box = QGroupBox('Sprite', self._type_stack)
         f = QFormLayout(box)
-        f.setSpacing(4)
-        self.sp_source = QComboBox(box)
-        self.sp_source.addItems(SPRITE_SOURCES)
-        self.sp_source.activated[str].connect(self._on_sprite_source_changed)
+        self._sp_form = f
+
+        self.sp_source = ComboBox(box)
+        _fill_labeled_combo(self.sp_source, SPRITE_SOURCES, {'sprite': 'UI Sprite', 'panorama': 'Panorama'})
+        self.sp_source.activated.connect(lambda: self._on_sprite_source_changed(self.sp_source.currentData()))
         f.addRow('Source', self.sp_source)
 
         self.sp_selector = SpriteSelectorWidget(self._res, box)
         self.sp_selector.value_changed.connect(lambda v, c: self._set_el('sprite', v or None, 'Edit sprite', c))
         f.addRow('Sprite', self.sp_selector)
 
-        self.sp_pano = QComboBox(box)
+        self.sp_pano = ComboBox(box)
         self.sp_pano.activated[str].connect(lambda v: self._set_el('sprite', v or None, 'Edit panorama', True))
         f.addRow('Panorama', self.sp_pano)
 
-        self.sp_scale = QComboBox(box)
-        self.sp_scale.addItems(SPRITE_SCALE_MODES)
-        self.sp_scale.activated[str].connect(lambda v: self._set_el_and_refresh_enabled('scale_mode', v, 'Change sprite scale'))
-        f.addRow('Scale Mode', self.sp_scale)
+        self.sp_scale = ComboBox(box)
+        _fill_labeled_combo(self.sp_scale, SPRITE_SCALE_MODES, _SPRITE_SCALE_LABELS)
+        self.sp_scale.activated.connect(lambda: self._set_el_and_refresh_enabled('scale_mode', self.sp_scale.currentData(), 'Change sprite scale'))
+        f.addRow('Scaling', self.sp_scale)
 
         self.sp_sl = _spin(0, 1024, box)
         self.sp_sr = _spin(0, 1024, box)
@@ -760,9 +1060,10 @@ class UIInspector(QScrollArea):
         for attr, sb in (('slice_l', self.sp_sl), ('slice_r', self.sp_sr), ('slice_t', self.sp_st), ('slice_b', self.sp_sb)):
             sb.valueChanged.connect(lambda v, a=attr: self._set_el(a, int(v), 'Edit custom slice', False))
             sb.editingFinished.connect(lambda: self._commit_if_active('Edit custom slice'))
-        f.addRow('Slice px', _quad_row(box, ('L', self.sp_sl), ('R', self.sp_sr), ('T', self.sp_st), ('B', self.sp_sb)))
+        self._sp_slice_row = _quad_row(box, ('L', self.sp_sl), ('R', self.sp_sr), ('T', self.sp_st), ('B', self.sp_sb))
+        f.addRow('Slice Borders', self._sp_slice_row)
 
-        self.sp_use_sub = QCheckBox('Use Subrect', box)
+        self.sp_use_sub = QCheckBox('Crop region (subrect)', box)
         self.sp_use_sub.clicked.connect(lambda v: self._set_el_and_refresh_enabled('use_subrect', bool(v), 'Toggle subrect'))
         f.addRow(self.sp_use_sub)
 
@@ -773,78 +1074,103 @@ class UIInspector(QScrollArea):
         for attr, sb in (('sub_x', self.sp_sx), ('sub_y', self.sp_sy), ('sub_w', self.sp_sw), ('sub_h', self.sp_sh)):
             sb.valueChanged.connect(lambda v, a=attr: self._set_el(a, int(v), 'Edit subrect', False))
             sb.editingFinished.connect(lambda: self._commit_if_active('Edit subrect'))
-        f.addRow('Subrect', _quad_row(box, ('X', self.sp_sx), ('Y', self.sp_sy), ('W', self.sp_sw), ('H', self.sp_sh)))
+        self._sp_sub_row = _quad_row(box, ('X', self.sp_sx), ('Y', self.sp_sy), ('W', self.sp_sw), ('H', self.sp_sh))
+        f.addRow('Crop Area', self._sp_sub_row)
 
-        self.sp_fx = QCheckBox('Flip X', box)
-        self.sp_fy = QCheckBox('Flip Y', box)
+        self.sp_fx = QCheckBox('Horizontal', box)
+        self.sp_fy = QCheckBox('Vertical', box)
         self.sp_fx.clicked.connect(lambda v: self._set_el('flip_x', bool(v), 'Toggle flip X', True))
         self.sp_fy.clicked.connect(lambda v: self._set_el('flip_y', bool(v), 'Toggle flip Y', True))
         f.addRow('Flip', _pair_row(box, '', self.sp_fx, '', self.sp_fy))
         return box
 
     def _build_text_props(self) -> QWidget:
-        box = QGroupBox('Text (DXD Fonts & Roles)', self._type_stack)
+        box = QGroupBox('Text', self._type_stack)
         f = QFormLayout(box)
-        f.setSpacing(4)
+        self._txt_form = f
+
+        self.txt_binding = ComboBox(box)
+        self.txt_binding.setToolTip('Pick a live game value without writing expressions manually')
+        for idx, (label, *_rest) in enumerate(TEXT_DATA_PRESETS):
+            self.txt_binding.addItem(label, idx)
+        self.txt_binding.activated[int].connect(self._on_text_binding_changed)
+        f.addRow('Data Binding', self.txt_binding)
 
         self.txt_edit = QPlainTextEdit(box)
         self.txt_edit.setFixedHeight(64)
-        self.txt_edit.setPlaceholderText('Supports {e:expr}, {v:var}, {local}, <blue>tags</>')
+        self.txt_edit.setPlaceholderText('Type text or click { } to insert variables...')
         self.txt_edit.textChanged.connect(self._on_text_changed)
-        f.addRow('Text', self.txt_edit)
+        f.addRow(
+            'Text',
+            attach_variable_picker(
+                box, self.txt_edit, self._context_provider, as_template=True,
+                on_inserted=lambda: self._commit_if_active('Insert variable'),
+            ),
+        )
 
-        self.txt_font_mode = QComboBox(box)
-        self.txt_font_mode.addItems(FONT_MODES)
-        self.txt_font_mode.activated[str].connect(self._on_font_mode_changed)
-        f.addRow('Font Mode', self.txt_font_mode)
-
-        self.txt_font = QComboBox(box)
+        self.txt_font_mode = ComboBox(box)
+        _fill_labeled_combo(self.txt_font_mode, FONT_MODES, {'role': 'Theme Role', 'font': 'Specific Font'})
+        self.txt_font_mode.activated.connect(lambda: self._on_font_mode_changed(self.txt_font_mode.currentData()))
+        self.txt_font = ComboBox(box)
         self.txt_font.activated[str].connect(self._on_font_changed)
-        f.addRow('Role / Font', self.txt_font)
+        f.addRow('Font', _pair_row(box, '', self.txt_font_mode, '', self.txt_font))
 
-        self.txt_color = QComboBox(box)
+        self.txt_color = ComboBox(box)
         self.txt_color.activated.connect(self._on_color_changed)
         f.addRow('Palette', self.txt_color)
 
-        self.txt_color_expr = QLineEdit(box)
-        self.txt_color_expr.setPlaceholderText("e.g. stat_color(entry['nid'])")
-        self.txt_color_expr.textEdited.connect(lambda v: self._set_el('color_expr', v, 'Edit color expr', False))
-        self.txt_color_expr.editingFinished.connect(lambda: self._commit_if_active('Edit color expr'))
-        f.addRow('Color Expr', self.txt_color_expr)
+        self.txt_align_seg = SegmentedControl([('left', 'Left'), ('center', 'Center'), ('right', 'Right')], box)
+        self.txt_align_seg.value_changed.connect(lambda v: self._set_el('text_align', v, 'Change text alignment', True))
+        f.addRow('Align', self.txt_align_seg)
 
-        self.txt_align = QComboBox(box)
-        self.txt_align.addItems(TEXT_ALIGNMENTS)
-        self.txt_align.activated[str].connect(lambda v: self._set_el('text_align', v, 'Change text alignment', True))
-        f.addRow('Text Align', self.txt_align)
-
-        self.txt_wrap = QCheckBox('Wrap to Width', box)
-        self.txt_wrap.clicked.connect(lambda v: self._set_el('wrap', bool(v), 'Toggle text wrap', True))
+        self.txt_wrap = QCheckBox('Wrap long text to width', box)
+        self.txt_wrap.clicked.connect(lambda v: self._set_el_and_refresh_enabled('wrap', bool(v), 'Toggle text wrap'))
         f.addRow(self.txt_wrap)
 
         self.txt_spacing = _spin(1, 128, box)
         self.txt_spacing.valueChanged.connect(lambda v: self._set_el('line_spacing', int(v), 'Edit line spacing', False))
         self.txt_spacing.editingFinished.connect(lambda: self._commit_if_active('Edit line spacing'))
-        f.addRow('Line Step', self.txt_spacing)
+        f.addRow('Line Spacing', self.txt_spacing)
         return box
 
     def _build_bar_props(self) -> QWidget:
-        box = QGroupBox('Bar', self._type_stack)
+        box = QGroupBox('Progress Bar', self._type_stack)
         f = QFormLayout(box)
-        f.setSpacing(4)
+
+        self.bar_binding = ComboBox(box)
+        self.bar_binding.setToolTip('Pick a common progress bar source without writing expressions')
+        for idx, (label, *_rest) in enumerate(BAR_DATA_PRESETS):
+            self.bar_binding.addItem(label, idx)
+        self.bar_binding.activated[int].connect(self._on_bar_binding_changed)
+        f.addRow('Data Binding', self.bar_binding)
 
         self.bar_val = QLineEdit(box)
+        self.bar_val.setPlaceholderText('e.g. current_hp')
         self.bar_val.textEdited.connect(lambda v: self._set_el('value_expr', v, 'Edit bar value', False))
         self.bar_val.editingFinished.connect(lambda: self._commit_if_active('Edit bar value'))
-        f.addRow('Value Expr', self.bar_val)
+        f.addRow(
+            'Current Value',
+            attach_variable_picker(
+                box, self.bar_val, self._context_provider, as_template=False,
+                on_inserted=lambda: self._set_el('value_expr', self.bar_val.text(), 'Edit bar value', True),
+            ),
+        )
 
         self.bar_max = QLineEdit(box)
+        self.bar_max.setPlaceholderText('e.g. max_hp')
         self.bar_max.textEdited.connect(lambda v: self._set_el('max_expr', v, 'Edit bar max', False))
         self.bar_max.editingFinished.connect(lambda: self._commit_if_active('Edit bar max'))
-        f.addRow('Max Expr', self.bar_max)
+        f.addRow(
+            'Max Value',
+            attach_variable_picker(
+                box, self.bar_max, self._context_provider, as_template=False,
+                on_inserted=lambda: self._set_el('max_expr', self.bar_max.text(), 'Edit bar max', True),
+            ),
+        )
 
         self.bar_bg = SpriteSelectorWidget(self._res, box)
         self.bar_bg.value_changed.connect(lambda v, c: self._set_el('bg_sprite', v or None, 'Edit bar background', c))
-        f.addRow('BG Sprite', self.bar_bg)
+        f.addRow('Track Sprite', self.bar_bg)
 
         self.bar_fill = SpriteSelectorWidget(self._res, box)
         self.bar_fill.value_changed.connect(lambda v, c: self._set_el('fill_sprite', v or None, 'Edit bar fill', c))
@@ -860,13 +1186,13 @@ class UIInspector(QScrollArea):
 
         self.bar_bg_col = ColorButton(box)
         self.bar_bg_col.color_changed.connect(lambda v: self._set_el('bg_color', v, 'Edit bar BG color', True))
-        f.addRow('BG Color', self.bar_bg_col)
+        f.addRow('Track Color', self.bar_bg_col)
 
         self.bar_fill_col = ColorButton(box)
         self.bar_fill_col.color_changed.connect(lambda v: self._set_el('fill_color', v, 'Edit bar fill color', True))
         f.addRow('Fill Color', self.bar_fill_col)
 
-        self.bar_dir = QComboBox(box)
+        self.bar_dir = ComboBox(box)
         self.bar_dir.addItems(BAR_DIRECTIONS)
         self.bar_dir.activated[str].connect(lambda v: self._set_el('direction', v, 'Change bar direction', True))
         f.addRow('Direction', self.bar_dir)
@@ -875,16 +1201,23 @@ class UIInspector(QScrollArea):
     def _build_icon_props(self) -> QWidget:
         box = QGroupBox('Icon', self._type_stack)
         f = QFormLayout(box)
-        f.setSpacing(4)
+        self._ic_form = f
 
-        self.ic_source = QComboBox(box)
+        self.ic_binding = ComboBox(box)
+        self.ic_binding.setToolTip('Pick a dynamic icon binding or choose Custom for manual icons')
+        for idx, (label, *_rest) in enumerate(ICON_DATA_PRESETS):
+            self.ic_binding.addItem(label, idx)
+        self.ic_binding.activated[int].connect(self._on_icon_binding_changed)
+        f.addRow('Data Binding', self.ic_binding)
+
+        self.ic_source = ComboBox(box)
         self.ic_source.addItems(ICON_SOURCES)
         self.ic_source.activated[str].connect(self._on_icon_source_changed)
         f.addRow('Source', self.ic_source)
 
-        self.ic_nid = QComboBox(box)
+        self.ic_nid = ComboBox(box)
         self.ic_nid.activated.connect(self._on_icon_nid_changed)
-        f.addRow('Record', self.ic_nid)
+        f.addRow('Pick Icon', self.ic_nid)
 
         self.ic_x = _spin(0, 128, box)
         self.ic_y = _spin(0, 128, box)
@@ -892,136 +1225,140 @@ class UIInspector(QScrollArea):
         self.ic_y.valueChanged.connect(lambda v: self._set_icon_index(1, int(v), False))
         self.ic_x.editingFinished.connect(lambda: self._commit_if_active('Edit icon index'))
         self.ic_y.editingFinished.connect(lambda: self._commit_if_active('Edit icon index'))
-        f.addRow('Sheet Index', _pair_row(box, 'X', self.ic_x, 'Y', self.ic_y))
+        self._ic_idx_row = _pair_row(box, 'Col', self.ic_x, 'Row', self.ic_y)
+        f.addRow('Sheet Cell', self._ic_idx_row)
 
         self.ic_expr = QLineEdit(box)
         self.ic_expr.setPlaceholderText('e.g. weapon or unit.get_weapon()')
         self.ic_expr.textEdited.connect(lambda v: self._set_el('expr', v, 'Edit icon expr', False))
         self.ic_expr.editingFinished.connect(lambda: self._commit_if_active('Edit icon expr'))
-        f.addRow('Expr', self.ic_expr)
+        self._ic_expr_wrap = attach_variable_picker(
+            box, self.ic_expr, self._context_provider, as_template=False,
+            on_inserted=lambda: self._set_el('expr', self.ic_expr.text(), 'Edit icon expr', True),
+        )
+        f.addRow('Expression', self._ic_expr_wrap)
         return box
 
     def _build_portrait_props(self) -> QWidget:
         box = QGroupBox('Portrait', self._type_stack)
         f = QFormLayout(box)
-        f.setSpacing(4)
+        self._pt_form = f
 
-        self.pt_source = QComboBox(box)
+        self.pt_source = ComboBox(box)
         self.pt_source.addItems(PORTRAIT_SOURCES)
         self.pt_source.activated[str].connect(self._on_portrait_source_changed)
         f.addRow('Source', self.pt_source)
 
-        self.pt_nid = QComboBox(box)
+        self.pt_nid = ComboBox(box)
         self.pt_nid.activated.connect(self._on_portrait_nid_changed)
-        f.addRow('Record', self.pt_nid)
+        f.addRow('Character', self.pt_nid)
 
         self.pt_expr = QLineEdit(box)
         self.pt_expr.setPlaceholderText('e.g. unit2')
         self.pt_expr.textEdited.connect(lambda v: self._set_el('expr', v, 'Edit portrait expr', False))
         self.pt_expr.editingFinished.connect(lambda: self._commit_if_active('Edit portrait expr'))
-        f.addRow('Expr', self.pt_expr)
+        self._pt_expr_wrap = attach_variable_picker(
+            box, self.pt_expr, self._context_provider, as_template=False,
+            on_inserted=lambda: self._set_el('expr', self.pt_expr.text(), 'Edit portrait expr', True),
+        )
+        f.addRow('Expression', self._pt_expr_wrap)
 
-        self.pt_mode = QComboBox(box)
+        self.pt_mode = ComboBox(box)
         self.pt_mode.addItems(PORTRAIT_DISPLAY_MODES)
         self.pt_mode.activated[str].connect(lambda v: self._set_el('display_mode', v, 'Change portrait mode', True))
-        f.addRow('Display', self.pt_mode)
+        f.addRow('Style', self.pt_mode)
 
-        self.pt_flip = QCheckBox('Flip X', box)
+        self.pt_flip = QCheckBox('Flip horizontally', box)
         self.pt_flip.clicked.connect(lambda v: self._set_el('flip_x', bool(v), 'Toggle portrait flip', True))
         f.addRow(self.pt_flip)
         return box
 
     def _build_button_props(self) -> QWidget:
-        box = QGroupBox('Button (CustomUIState)', self._type_stack)
+        box = QGroupBox('Button', self._type_stack)
         f = QFormLayout(box)
-        f.setSpacing(4)
+        self._btn_form = f
+
         self.btn_label = QLineEdit(box)
         self.btn_label.textEdited.connect(lambda v: self._set_el('label', v, 'Edit button label', False))
         self.btn_label.editingFinished.connect(lambda: self._commit_if_active('Edit button label'))
         f.addRow('Label', self.btn_label)
 
-        self.btn_font_mode = QComboBox(box)
-        self.btn_font_mode.addItems(FONT_MODES)
-        self.btn_font_mode.activated[str].connect(self._on_btn_font_mode_changed)
-        f.addRow('Font Mode', self.btn_font_mode)
+        self.btn_action = ComboBox(box)
+        self.btn_action.addItems(UI_ACTION_TYPES)
+        self.btn_action.activated[str].connect(lambda v: self._set_el_and_refresh_enabled('action_type', v, 'Change button action'))
+        f.addRow('On Click', self.btn_action)
 
-        self.btn_font = QComboBox(box)
+        self.btn_action_arg = QLineEdit(box)
+        self.btn_action_arg.setPlaceholderText('Event / screen / variable name')
+        self.btn_action_arg.textEdited.connect(lambda v: self._set_el('action_arg', v, 'Edit action arg', False))
+        self.btn_action_arg.editingFinished.connect(lambda: self._commit_if_active('Edit action arg'))
+        f.addRow('Target', self.btn_action_arg)
+
+        self.btn_action_val = QLineEdit(box)
+        self.btn_action_val.setPlaceholderText('Value expression')
+        self.btn_action_val.textEdited.connect(lambda v: self._set_el('action_value', v, 'Edit action value', False))
+        self.btn_action_val.editingFinished.connect(lambda: self._commit_if_active('Edit action value'))
+        f.addRow('Value', self.btn_action_val)
+
+        self.btn_close = QCheckBox('Close screen after clicking', box)
+        self.btn_close.clicked.connect(lambda v: self._set_el('close_on_action', bool(v), 'Toggle close on action', True))
+        f.addRow(self.btn_close)
+
+        self.btn_font_mode = ComboBox(box)
+        _fill_labeled_combo(self.btn_font_mode, FONT_MODES, {'role': 'Role', 'font': 'Font'})
+        self.btn_font_mode.activated.connect(lambda: self._on_btn_font_mode_changed(self.btn_font_mode.currentData()))
+        self.btn_font = ComboBox(box)
         self.btn_font.activated[str].connect(lambda v: self._set_el('font', v or None, 'Change button font', True))
-        f.addRow('Role / Font', self.btn_font)
+        f.addRow('Font', _pair_row(box, '', self.btn_font_mode, '', self.btn_font))
 
         self.btn_color = QLineEdit(box)
-        self.btn_color.setPlaceholderText('(default)')
+        self.btn_color.setPlaceholderText('default')
         self.btn_color.textEdited.connect(lambda v: self._set_el('color', v.strip(), 'Edit button color', False))
         self.btn_color.editingFinished.connect(lambda: self._commit_if_active('Edit button color'))
         self.btn_focus_color = QLineEdit(box)
         self.btn_focus_color.setPlaceholderText('yellow')
         self.btn_focus_color.textEdited.connect(lambda v: self._set_el('focus_color', v.strip(), 'Edit focus color', False))
         self.btn_focus_color.editingFinished.connect(lambda: self._commit_if_active('Edit focus color'))
-        f.addRow('Colors', _pair_row(box, 'N', self.btn_color, 'F', self.btn_focus_color))
+        f.addRow('Colors', _pair_row(box, 'Normal', self.btn_color, 'Focus', self.btn_focus_color))
 
         self.btn_bg = SpriteSelectorWidget(self._res, box)
         self.btn_bg.value_changed.connect(lambda v, c: self._set_el('bg_sprite', v or None, 'Edit button BG', c))
-        f.addRow('BG Sprite', self.btn_bg)
+        f.addRow('Background', self.btn_bg)
 
         self.btn_focus_bg = SpriteSelectorWidget(self._res, box)
         self.btn_focus_bg.value_changed.connect(lambda v, c: self._set_el('focus_sprite', v or None, 'Edit focus BG', c))
-        f.addRow('Focus BG', self.btn_focus_bg)
+        f.addRow('Focused BG', self.btn_focus_bg)
 
-        self.btn_gems = QComboBox(box)
+        self.btn_gems = ComboBox(box)
         self.btn_gems.addItems(GEM_MODES)
         self.btn_gems.activated[str].connect(lambda v: self._set_el('gems', v, 'Change button gems', True))
-        self.btn_gem_type = QComboBox(box)
+        self.btn_gem_type = ComboBox(box)
         self.btn_gem_type.addItems(GEM_TYPES)
         self.btn_gem_type.activated[str].connect(lambda v: self._set_el('gem_type', v, 'Change button gem type', True))
         f.addRow('Gems', _pair_row(box, '', self.btn_gems, '', self.btn_gem_type))
-
-        self.btn_action = QComboBox(box)
-        self.btn_action.addItems(UI_ACTION_TYPES)
-        self.btn_action.activated[str].connect(lambda v: self._set_el_and_refresh_enabled('action_type', v, 'Change button action'))
-        f.addRow('Action', self.btn_action)
-
-        self.btn_action_arg = QLineEdit(box)
-        self.btn_action_arg.setPlaceholderText('event / screen / game_var')
-        self.btn_action_arg.textEdited.connect(lambda v: self._set_el('action_arg', v, 'Edit action arg', False))
-        self.btn_action_arg.editingFinished.connect(lambda: self._commit_if_active('Edit action arg'))
-        f.addRow('Arg', self.btn_action_arg)
-
-        self.btn_action_val = QLineEdit(box)
-        self.btn_action_val.setPlaceholderText('Value expr (for set_game_var)')
-        self.btn_action_val.textEdited.connect(lambda v: self._set_el('action_value', v, 'Edit action value', False))
-        self.btn_action_val.editingFinished.connect(lambda: self._commit_if_active('Edit action value'))
-        f.addRow('Value', self.btn_action_val)
-
-        self.btn_close = QCheckBox('Close screen after action', box)
-        self.btn_close.clicked.connect(lambda v: self._set_el('close_on_action', bool(v), 'Toggle close on action', True))
-        f.addRow(self.btn_close)
 
         self.btn_disabled = QLineEdit(box)
         self.btn_disabled.setPlaceholderText('Optional disabled condition')
         self.btn_disabled.textEdited.connect(lambda v: self._set_el('disabled_condition', v, 'Edit disabled cond', False))
         self.btn_disabled.editingFinished.connect(lambda: self._commit_if_active('Edit disabled cond'))
-        f.addRow('Disabled If', self.btn_disabled)
+        f.addRow('Disable If', self.btn_disabled)
         return box
 
     def _build_menu_props(self) -> QWidget:
-        box = QGroupBox('Menu (Choice / Visual / Grid)', self._type_stack)
+        box = QGroupBox('Menu', self._type_stack)
         f = QFormLayout(box)
-        f.setSpacing(4)
-        self.mn_style = QComboBox(box)
+        self._mn_form = f
+
+        self.mn_style = ComboBox(box)
         self.mn_style.addItems(MENU_STYLES)
         self.mn_style.activated[str].connect(lambda v: self._set_el_and_refresh_enabled('menu_style', v, 'Change menu style'))
         f.addRow('Style', self.mn_style)
 
         self.mn_title = QLineEdit(box)
+        self.mn_title.setPlaceholderText('Optional menu title')
         self.mn_title.textEdited.connect(lambda v: self._set_el('title', v, 'Edit menu title', False))
         self.mn_title.editingFinished.connect(lambda: self._commit_if_active('Edit menu title'))
         f.addRow('Title', self.mn_title)
-
-        self.mn_items_expr = QLineEdit(box)
-        self.mn_items_expr.setPlaceholderText('Optional Python list expr')
-        self.mn_items_expr.textEdited.connect(lambda v: self._set_el('items_expr', v, 'Edit menu items expr', False))
-        self.mn_items_expr.editingFinished.connect(lambda: self._commit_if_active('Edit menu items expr'))
-        f.addRow('Items Expr', self.mn_items_expr)
 
         self.mn_options = QPlainTextEdit(box)
         self.mn_options.setFixedHeight(60)
@@ -1029,23 +1366,39 @@ class UIInspector(QScrollArea):
         self.mn_options.textChanged.connect(self._on_menu_options_changed)
         f.addRow('Options', self.mn_options)
 
-        self.mn_deco_mode = QComboBox(box)
+        self.mn_items_expr = QLineEdit(box)
+        self.mn_items_expr.setPlaceholderText('Optional dynamic list expression')
+        self.mn_items_expr.textEdited.connect(lambda v: self._set_el('items_expr', v, 'Edit menu items expr', False))
+        self.mn_items_expr.editingFinished.connect(lambda: self._commit_if_active('Edit menu items expr'))
+        f.addRow(
+            'Dynamic List',
+            attach_variable_picker(
+                box, self.mn_items_expr, self._context_provider, as_template=False,
+                on_inserted=lambda: self._set_el('items_expr', self.mn_items_expr.text(), 'Edit menu items expr', True),
+            ),
+        )
+
+        self.mn_bg = SpriteSelectorWidget(self._res, box)
+        self.mn_bg.value_changed.connect(lambda v, c: self._set_el('bg_sprite', v or None, 'Edit menu BG', c))
+        f.addRow('Background', self.mn_bg)
+
+        self.mn_deco_mode = ComboBox(box)
         self.mn_deco_mode.addItems(MENU_DECORATION_MODES)
         self.mn_deco_mode.activated[str].connect(lambda v: self._set_el_and_refresh_enabled('decoration_mode', v, 'Change decoration mode'))
         f.addRow('Decorations', self.mn_deco_mode)
 
         self.mn_deco_expr = QLineEdit(box)
-        self.mn_deco_expr.setPlaceholderText('List of class nids or icons')
+        self.mn_deco_expr.setPlaceholderText('List of class IDs or icons')
         self.mn_deco_expr.textEdited.connect(lambda v: self._set_el('decorations_expr', v, 'Edit decorations expr', False))
         self.mn_deco_expr.editingFinished.connect(lambda: self._commit_if_active('Edit decorations expr'))
-        f.addRow('Deco Expr', self.mn_deco_expr)
+        f.addRow('Deco List', self.mn_deco_expr)
 
-        self.mn_data_type = QComboBox(box)
+        self.mn_data_type = ComboBox(box)
         self.mn_data_type.addItems(MENU_DATA_TYPES)
         self.mn_data_type.activated[str].connect(lambda v: self._set_el('data_type', v, 'Change menu data type', True))
-        f.addRow('Data Type', self.mn_data_type)
+        f.addRow('Item Type', self.mn_data_type)
 
-        self.mn_orient = QComboBox(box)
+        self.mn_orient = ComboBox(box)
         self.mn_orient.addItems(MENU_ORIENTATIONS)
         self.mn_orient.activated[str].connect(lambda v: self._set_el('orientation', v, 'Change orientation', True))
         f.addRow('Orientation', self.mn_orient)
@@ -1056,24 +1409,21 @@ class UIInspector(QScrollArea):
         self.mn_rows.valueChanged.connect(lambda v: self._set_el('rows', int(v), 'Edit menu rows', False))
         self.mn_cols.editingFinished.connect(lambda: self._commit_if_active('Edit menu columns'))
         self.mn_rows.editingFinished.connect(lambda: self._commit_if_active('Edit menu rows'))
-        f.addRow('Grid', _pair_row(box, 'Cols', self.mn_cols, 'Rows', self.mn_rows))
+        self._mn_grid_row = _pair_row(box, 'Cols', self.mn_cols, 'Rows', self.mn_rows)
+        f.addRow('Grid Size', self._mn_grid_row)
 
         self.mn_row_w = _opt_spin(0, 1024, box, 'Auto')
         self.mn_row_w.valueChanged.connect(lambda v: self._set_el('row_width', int(v), 'Edit row width', False))
         self.mn_row_w.editingFinished.connect(lambda: self._commit_if_active('Edit row width'))
         f.addRow('Row Width', self.mn_row_w)
 
-        self.mn_bg = SpriteSelectorWidget(self._res, box)
-        self.mn_bg.value_changed.connect(lambda v, c: self._set_el('bg_sprite', v or None, 'Edit menu BG', c))
-        f.addRow('BG Sprite', self.mn_bg)
-
         self.mn_res_var = QLineEdit(box)
-        self.mn_res_var.setPlaceholderText('Store selection in game_var')
+        self.mn_res_var.setPlaceholderText('Save chosen value to game_var')
         self.mn_res_var.textEdited.connect(lambda v: self._set_el('result_var', v.strip(), 'Edit result var', False))
         self.mn_res_var.editingFinished.connect(lambda: self._commit_if_active('Edit result var'))
-        f.addRow('Result Var', self.mn_res_var)
+        f.addRow('Save To Var', self.mn_res_var)
 
-        self.mn_action = QComboBox(box)
+        self.mn_action = ComboBox(box)
         self.mn_action.addItems(UI_ACTION_TYPES)
         self.mn_action.activated[str].connect(lambda v: self._set_el_and_refresh_enabled('action_type', v, 'Change menu action'))
         f.addRow('On Select', self.mn_action)
@@ -1081,38 +1431,33 @@ class UIInspector(QScrollArea):
         self.mn_action_arg = QLineEdit(box)
         self.mn_action_arg.textEdited.connect(lambda v: self._set_el('action_arg', v, 'Edit action arg', False))
         self.mn_action_arg.editingFinished.connect(lambda: self._commit_if_active('Edit action arg'))
-        f.addRow('Arg', self.mn_action_arg)
+        f.addRow('Target', self.mn_action_arg)
 
         self.mn_action_val = QLineEdit(box)
         self.mn_action_val.textEdited.connect(lambda v: self._set_el('action_value', v, 'Edit action value', False))
         self.mn_action_val.editingFinished.connect(lambda: self._commit_if_active('Edit action value'))
         f.addRow('Value', self.mn_action_val)
 
-        self.mn_close = QCheckBox('Close screen after select', box)
+        self.mn_close = QCheckBox('Close screen after selection', box)
         self.mn_close.clicked.connect(lambda v: self._set_el('close_on_action', bool(v), 'Toggle close on select', True))
         f.addRow(self.mn_close)
         return box
 
     def _build_radial_menu_props(self) -> QWidget:
-        box = QGroupBox('Radial Menu (DXD)', self._type_stack)
+        box = QGroupBox('Radial Menu', self._type_stack)
         f = QFormLayout(box)
-        f.setSpacing(4)
+        self._rm_form = f
+
         self.rm_center = QLineEdit(box)
         self.rm_center.textEdited.connect(lambda v: self._set_el('center_option', v, 'Edit center option', False))
         self.rm_center.editingFinished.connect(lambda: self._commit_if_active('Edit center option'))
-        f.addRow('Center', self.rm_center)
-
-        self.rm_items_expr = QLineEdit(box)
-        self.rm_items_expr.setPlaceholderText('Optional Python list expr')
-        self.rm_items_expr.textEdited.connect(lambda v: self._set_el('items_expr', v, 'Edit radial items expr', False))
-        self.rm_items_expr.editingFinished.connect(lambda: self._commit_if_active('Edit radial items expr'))
-        f.addRow('Items Expr', self.rm_items_expr)
+        f.addRow('Center Option', self.rm_center)
 
         self.rm_options = QPlainTextEdit(box)
         self.rm_options.setFixedHeight(64)
-        self.rm_options.setPlaceholderText('One ring option per line (clockwise from 12:00)')
+        self.rm_options.setPlaceholderText('One ring option per line (clockwise from top)')
         self.rm_options.textChanged.connect(self._on_radial_options_changed)
-        f.addRow('Ring', self.rm_options)
+        f.addRow('Ring Options', self.rm_options)
 
         self.rm_rx = _spin(8, 512, box)
         self.rm_ry = _spin(8, 512, box)
@@ -1120,14 +1465,20 @@ class UIInspector(QScrollArea):
         self.rm_ry.valueChanged.connect(lambda v: self._set_el('radius_y', int(v), 'Edit radial radius', False))
         self.rm_rx.editingFinished.connect(lambda: self._commit_if_active('Edit radial radius'))
         self.rm_ry.editingFinished.connect(lambda: self._commit_if_active('Edit radial radius'))
-        f.addRow('Radius', _pair_row(box, 'X', self.rm_rx, 'Y', self.rm_ry))
+        f.addRow('Ring Radius', _pair_row(box, 'X', self.rm_rx, 'Y', self.rm_ry))
+
+        self.rm_items_expr = QLineEdit(box)
+        self.rm_items_expr.setPlaceholderText('Optional dynamic list expression')
+        self.rm_items_expr.textEdited.connect(lambda v: self._set_el('items_expr', v, 'Edit radial items expr', False))
+        self.rm_items_expr.editingFinished.connect(lambda: self._commit_if_active('Edit radial items expr'))
+        f.addRow('Dynamic List', self.rm_items_expr)
 
         self.rm_res_var = QLineEdit(box)
         self.rm_res_var.textEdited.connect(lambda v: self._set_el('result_var', v.strip(), 'Edit result var', False))
         self.rm_res_var.editingFinished.connect(lambda: self._commit_if_active('Edit result var'))
-        f.addRow('Result Var', self.rm_res_var)
+        f.addRow('Save To Var', self.rm_res_var)
 
-        self.rm_action = QComboBox(box)
+        self.rm_action = ComboBox(box)
         self.rm_action.addItems(UI_ACTION_TYPES)
         self.rm_action.activated[str].connect(lambda v: self._set_el_and_refresh_enabled('action_type', v, 'Change radial action'))
         f.addRow('On Select', self.rm_action)
@@ -1135,28 +1486,28 @@ class UIInspector(QScrollArea):
         self.rm_action_arg = QLineEdit(box)
         self.rm_action_arg.textEdited.connect(lambda v: self._set_el('action_arg', v, 'Edit action arg', False))
         self.rm_action_arg.editingFinished.connect(lambda: self._commit_if_active('Edit action arg'))
-        f.addRow('Arg', self.rm_action_arg)
+        f.addRow('Target', self.rm_action_arg)
 
-        self.rm_close = QCheckBox('Close screen after select', box)
+        self.rm_close = QCheckBox('Close screen after selection', box)
         self.rm_close.clicked.connect(lambda v: self._set_el('close_on_action', bool(v), 'Toggle close on select', True))
         f.addRow(self.rm_close)
         return box
 
     def _build_battle_preview_props(self) -> QWidget:
-        box = QGroupBox('Battle Preview (PreviewCombat)', self._type_stack)
+        box = QGroupBox('Battle Preview', self._type_stack)
         f = QFormLayout(box)
-        f.setSpacing(4)
+
         self.bp_unit = QLineEdit(box)
         self.bp_unit.setPlaceholderText('unit')
         self.bp_unit.textEdited.connect(lambda v: self._set_el('unit_expr', v, 'Edit preview unit expr', False))
         self.bp_unit.editingFinished.connect(lambda: self._commit_if_active('Edit preview unit expr'))
-        f.addRow('Unit Expr', self.bp_unit)
+        f.addRow('Unit Source', self.bp_unit)
 
         self.bp_class = QLineEdit(box)
         self.bp_class.setPlaceholderText('preview_class')
         self.bp_class.textEdited.connect(lambda v: self._set_el('class_expr', v, 'Edit preview class expr', False))
         self.bp_class.editingFinished.connect(lambda: self._commit_if_active('Edit preview class expr'))
-        f.addRow('Class Expr', self.bp_class)
+        f.addRow('Class Source', self.bp_class)
 
         self.bp_ox = _spin(-512, 512, box)
         self.bp_oy = _spin(-512, 512, box)
@@ -1164,60 +1515,79 @@ class UIInspector(QScrollArea):
         self.bp_oy.valueChanged.connect(lambda v: self._set_el('offset_y', int(v), 'Edit preview offset', False))
         self.bp_ox.editingFinished.connect(lambda: self._commit_if_active('Edit preview offset'))
         self.bp_oy.editingFinished.connect(lambda: self._commit_if_active('Edit preview offset'))
-        f.addRow('Anim Offset', _pair_row(box, 'X', self.bp_ox, 'Y', self.bp_oy))
+        f.addRow('Sprite Offset', _pair_row(box, 'X', self.bp_ox, 'Y', self.bp_oy))
 
-        self.bp_plat = QCheckBox('Show platform', box)
+        self.bp_plat = QCheckBox('Show battle platform', box)
         self.bp_plat.clicked.connect(lambda v: self._set_el('show_platform', bool(v), 'Toggle preview platform', True))
         f.addRow(self.bp_plat)
         return box
 
     def _build_slot_props(self) -> QWidget:
-        box = QGroupBox('Slot (Built-in Widget)', self._type_stack)
+        box = QGroupBox('Built-in Slot', self._type_stack)
         f = QFormLayout(box)
-        f.setSpacing(4)
-        self.slot_name = QComboBox(box)
+
+        self.slot_name = ComboBox(box)
         self.slot_name.setEditable(True)
-        self.slot_name.activated[str].connect(lambda v: self._set_el('slot_name', v.strip(), 'Change slot name', True))
+        self.slot_name.activated[str].connect(self._on_slot_name_changed)
         if self.slot_name.lineEdit() is not None:
             self.slot_name.lineEdit().editingFinished.connect(
-                lambda: self._set_el('slot_name', self.slot_name.currentText().strip(), 'Change slot name', True)
+                lambda: self._on_slot_name_changed(self.slot_name.currentText())
             )
         f.addRow('Slot Name', self.slot_name)
 
-        self.slot_args = QLineEdit(box)
-        self.slot_args.setPlaceholderText('Optional slot arguments')
-        self.slot_args.textEdited.connect(lambda v: self._set_el('slot_args', v, 'Edit slot args', False))
-        self.slot_args.editingFinished.connect(lambda: self._commit_if_active('Edit slot args'))
-        f.addRow('Args', self.slot_args)
+        self.slot_desc_lbl = QLabel('', box)
+        self.slot_desc_lbl.setWordWrap(True)
+        f.addRow(self.slot_desc_lbl)
+
+        slot_hint = QLabel('Tip: Unchecking Visible hides this slot in-game. Use the toolbar Slot Preview toggle to hide cyan boxes only.', box)
+        slot_hint.setWordWrap(True)
+        f.addRow(slot_hint)
 
         self.slot_placeholder = QLineEdit(box)
         self.slot_placeholder.setPlaceholderText('Label shown in editor preview')
         self.slot_placeholder.textEdited.connect(lambda v: self._set_el('placeholder_label', v, 'Edit placeholder', False))
         self.slot_placeholder.editingFinished.connect(lambda: self._commit_if_active('Edit placeholder'))
-        f.addRow('Label', self.slot_placeholder)
+        f.addRow('Preview Label', self.slot_placeholder)
+
+        self.slot_args = QLineEdit(box)
+        self.slot_args.setPlaceholderText('Optional slot arguments')
+        self.slot_args.textEdited.connect(lambda v: self._set_el('slot_args', v, 'Edit slot args', False))
+        self.slot_args.editingFinished.connect(lambda: self._commit_if_active('Edit slot args'))
+        f.addRow('Arguments', self.slot_args)
         return box
 
     def _build_repeater_props(self) -> QWidget:
         box = QGroupBox('Repeater', self._type_stack)
         f = QFormLayout(box)
-        f.setSpacing(4)
+
+        self.rep_binding = ComboBox(box)
+        self.rep_binding.setToolTip('Choose which game list this repeater iterates over')
+        for idx, (label, *_rest) in enumerate(REPEATER_SOURCE_PRESETS):
+            self.rep_binding.addItem(label, idx)
+        self.rep_binding.activated[int].connect(self._on_repeater_binding_changed)
+        f.addRow('Data Binding', self.rep_binding)
+
         self.rep_items = QLineEdit(box)
         self.rep_items.setPlaceholderText('e.g. stat_rows or personal_skills')
         self.rep_items.textEdited.connect(lambda v: self._set_el('items_expr', v, 'Edit repeater items', False))
         self.rep_items.editingFinished.connect(lambda: self._commit_if_active('Edit repeater items'))
-        f.addRow('Items Expr', self.rep_items)
+        f.addRow(
+            'Source List',
+            attach_variable_picker(
+                box, self.rep_items, self._context_provider, as_template=False,
+                on_inserted=lambda: self._set_el('items_expr', self.rep_items.text(), 'Edit repeater items', True),
+            ),
+        )
 
         self.rep_item_var = QLineEdit(box)
         self.rep_item_var.setPlaceholderText('entry')
         self.rep_item_var.textEdited.connect(lambda v: self._set_el('item_var', v.strip(), 'Edit item variable', False))
         self.rep_item_var.editingFinished.connect(lambda: self._commit_if_active('Edit item variable'))
-        f.addRow('Item Var', self.rep_item_var)
-
         self.rep_index_var = QLineEdit(box)
         self.rep_index_var.setPlaceholderText('idx')
         self.rep_index_var.textEdited.connect(lambda v: self._set_el('index_var', v.strip(), 'Edit index variable', False))
         self.rep_index_var.editingFinished.connect(lambda: self._commit_if_active('Edit index variable'))
-        f.addRow('Index Var', self.rep_index_var)
+        f.addRow('Loop Vars', _pair_row(box, 'Item', self.rep_item_var, 'Idx', self.rep_index_var))
 
         self.rep_max = _opt_spin(0, 256, box, 'All')
         self.rep_max.valueChanged.connect(lambda v: self._set_el('max_items', int(v), 'Edit max items', False))
@@ -1228,17 +1598,36 @@ class UIInspector(QScrollArea):
     def _build_group_props(self) -> QWidget:
         box = QGroupBox('Group', self._type_stack)
         lay = QVBoxLayout(box)
-        lbl = QLabel('Logical container for anchoring, moving, or conditionally hiding child elements together.', box)
+        lbl = QLabel('Organizes child layers so you can anchor, move, arrange, or conditionally hide them together.', box)
         lbl.setWordWrap(True)
         lay.addWidget(lbl)
         return box
 
     # ------------------------------------------------------------------
-    # Public population helpers (never mutate prefabs)
+    # Public helpers
     # ------------------------------------------------------------------
+    def focus_primary_editor(self) -> None:
+        if self._elem is None:
+            return
+        self.el_tabs.setCurrentIndex(0)
+        if isinstance(self._elem, TextElement):
+            self.txt_edit.setFocus()
+            self.txt_edit.selectAll()
+        elif isinstance(self._elem, ButtonElement):
+            self.btn_label.setFocus()
+            self.btn_label.selectAll()
+        elif isinstance(self._elem, PanelElement):
+            self.pan_sprite._browse()
+        elif isinstance(self._elem, SpriteElement) and self._elem.source == 'sprite':
+            self.sp_selector._browse()
+
     def set_target(self, screen: Optional[UIScreenPrefab], elem: Optional[UIElementPrefab], error_msg: str = '') -> None:
         self._loading = True
         try:
+            if screen is not self._screen or elem is not self._elem:
+                focused = self.focusWidget()
+                if focused is not None:
+                    focused.clearFocus()
             self._screen = screen
             self._elem = elem
             if screen is None:
@@ -1285,19 +1674,18 @@ class UIInspector(QScrollArea):
     def _populate_screen(self, screen: UIScreenPrefab) -> None:
         self.screen_nid_box.edit.setText(screen.nid)
         self.scr_name.setText(screen.name)
-        self.scr_target.setCurrentText(screen.target)
+        _set_combo_data(self.scr_target, screen.target)
         self.scr_enabled.setChecked(bool(screen.enabled))
         self.scr_condition.setText(screen.condition)
         self.scr_desc.setText(screen.desc)
-        self.scr_bounds.setCurrentText(screen.bounds_mode)
-        self.scr_h_align.setCurrentText(screen.h_align)
-        self.scr_v_align.setCurrentText(screen.v_align)
+        _set_combo_data(self.scr_bounds, screen.bounds_mode)
+        self.scr_anchor.set_alignment(screen.h_align, screen.v_align)
         self.scr_x.setValue(int(screen.x))
         self.scr_y.setValue(int(screen.y))
         self.scr_w.setValue(int(screen.width))
-        self.scr_w_mode.setCurrentText(screen.width_mode)
+        _set_combo_data(self.scr_w_mode, screen.width_mode)
         self.scr_h.setValue(int(screen.height))
-        self.scr_h_mode.setCurrentText(screen.height_mode)
+        _set_combo_data(self.scr_h_mode, screen.height_mode)
         self.scr_mr.setValue(int(screen.margin_right))
         self.scr_mb.setValue(int(screen.margin_bottom))
         self.scr_px.setValue(int(screen.pad_x))
@@ -1309,7 +1697,7 @@ class UIInspector(QScrollArea):
         self.scr_page_logo.set_value(screen.page_logo)
         self.scr_transparent.setChecked(bool(screen.transparent))
         self.scr_allow_back.setChecked(bool(screen.allow_back))
-        self.scr_layout_mode.setCurrentText(screen.layout_mode)
+        self.scr_layout_seg.set_value(screen.layout_mode)
         self.scr_sp_x.setValue(int(screen.spacing_x))
         self.scr_sp_y.setValue(int(screen.spacing_y))
         self.scr_grid_cols.setValue(int(screen.grid_columns))
@@ -1321,49 +1709,63 @@ class UIInspector(QScrollArea):
     def _update_screen_enabled_states(self, screen: UIScreenPrefab) -> None:
         h_stretch = screen.h_align == 'stretch'
         v_stretch = screen.v_align == 'stretch'
+        _set_form_row_visible(self._scr_pos_form, self._scr_w_row, not h_stretch)
+        _set_form_row_visible(self._scr_pos_form, self._scr_h_row, not v_stretch)
         self.scr_w.setEnabled(not h_stretch and screen.width_mode in ('px', 'percent'))
-        self.scr_w_mode.setEnabled(not h_stretch)
         self.scr_h.setEnabled(not v_stretch and screen.height_mode in ('px', 'percent'))
-        self.scr_h_mode.setEnabled(not v_stretch)
+        _set_form_row_visible(self._scr_pos_form, self._scr_margin_row, h_stretch or v_stretch)
         self.scr_mr.setEnabled(h_stretch)
         self.scr_mb.setEnabled(v_stretch)
+
+        is_resp = (
+            screen.h_align != 'left'
+            or screen.v_align != 'top'
+            or screen.width_mode != 'px'
+            or screen.height_mode != 'px'
+        )
+        _set_form_row_visible(self._scr_pos_form, self._scr_resp_row, is_resp)
+        if is_resp:
+            self.scr_resp_lbl.setText(f'Anchor: {screen.h_align} / {screen.v_align}')
+
         is_page = screen.target == 'info_menu_page'
         self.scr_page_box.setVisible(is_page)
-        self.scr_page_box.setEnabled(is_page)
         is_custom = screen.target == 'custom'
         self.scr_interactive_box.setVisible(is_custom)
-        self.scr_interactive_box.setEnabled(is_custom)
+        self.scr_enabled.setVisible(not is_custom)
+
         has_flow = screen.layout_mode != 'none'
         is_grid = screen.layout_mode == 'grid'
-        self.scr_sp_x.setEnabled(has_flow)
-        self.scr_sp_y.setEnabled(has_flow)
-        self.scr_grid_cols.setEnabled(is_grid)
-        self.scr_cell_w.setEnabled(is_grid)
-        self.scr_cell_h.setEnabled(is_grid)
+        _set_form_row_visible(self._scr_flow_form, self._scr_sp_row, has_flow)
+        _set_form_row_visible(self._scr_flow_form, self.scr_grid_cols, is_grid)
+        _set_form_row_visible(self._scr_flow_form, self._scr_cell_row, is_grid)
+
+        ov_n = len(screen.resolution_overrides)
+        self.scr_tabs.setTabText(2, f'Overrides ({ov_n})' if ov_n else 'Overrides')
         self._update_override_buttons()
 
     def _populate_element(self, elem: UIElementPrefab) -> None:
-        self.el_type_label.setText(ELEMENT_LABELS.get(elem.element_type, elem.element_type))
+        type_name = ELEMENT_LABELS.get(elem.element_type, elem.element_type)
+        self.el_type_label.setText(type_name)
+        self.el_icon_lbl.setPixmap(element_type_icon(elem.element_type).pixmap(16, 16))
         self.el_nid.setText(elem.nid)
         self.el_visible.setChecked(bool(elem.visible))
         self.el_opacity.setValue(float(elem.opacity))
         self.el_condition.setText(elem.condition)
         self.el_help.setText(elem.help_text)
 
-        self.el_h_align.setCurrentText(elem.h_align)
-        self.el_v_align.setCurrentText(elem.v_align)
-        self.el_pos_unit.setCurrentText(elem.pos_unit)
+        self.el_anchor.set_alignment(elem.h_align, elem.v_align)
+        _set_combo_data(self.el_pos_unit, elem.pos_unit)
         self.el_x.setValue(int(elem.x))
         self.el_y.setValue(int(elem.y))
         self.el_w.setValue(int(elem.width))
-        self.el_w_mode.setCurrentText(elem.width_mode)
+        _set_combo_data(self.el_w_mode, elem.width_mode)
         self.el_h.setValue(int(elem.height))
-        self.el_h_mode.setCurrentText(elem.height_mode)
+        _set_combo_data(self.el_h_mode, elem.height_mode)
         self.el_mr.setValue(int(elem.margin_right))
         self.el_mb.setValue(int(elem.margin_bottom))
         self.el_px.setValue(int(elem.pad_x))
         self.el_py.setValue(int(elem.pad_y))
-        self.el_layout_mode.setCurrentText(elem.layout_mode)
+        self.el_layout_seg.set_value(elem.layout_mode)
         self.el_sp_x.setValue(int(elem.spacing_x))
         self.el_sp_y.setValue(int(elem.spacing_y))
         self.el_grid_cols.setValue(int(elem.grid_columns))
@@ -1372,10 +1774,11 @@ class UIInspector(QScrollArea):
 
         page = self._type_pages.get(elem.element_type, self._type_pages['group'])
         self._type_stack.setCurrentWidget(page)
+        self._type_stack._sync_sizes()
 
         if isinstance(elem, PanelElement):
             self.pan_sprite.set_value(elem.sprite)
-            self.pan_scale.setCurrentText(elem.scale_mode)
+            _set_combo_data(self.pan_scale, elem.scale_mode)
             self.pan_sl.setValue(int(elem.slice_l))
             self.pan_sr.setValue(int(elem.slice_r))
             self.pan_st.setValue(int(elem.slice_t))
@@ -1385,10 +1788,10 @@ class UIInspector(QScrollArea):
             self.pan_gem_type.setCurrentText(elem.gem_type)
             self.pan_shimmer.set_value(elem.shimmer)
         elif isinstance(elem, SpriteElement):
-            self.sp_source.setCurrentText(elem.source)
+            _set_combo_data(self.sp_source, elem.source)
             self._refill_panorama_combo(elem.sprite if elem.source == 'panorama' else None)
             self.sp_selector.set_value(elem.sprite if elem.source == 'sprite' else None)
-            self.sp_scale.setCurrentText(elem.scale_mode)
+            _set_combo_data(self.sp_scale, elem.scale_mode)
             self.sp_sl.setValue(int(elem.slice_l))
             self.sp_sr.setValue(int(elem.slice_r))
             self.sp_st.setValue(int(elem.slice_t))
@@ -1401,15 +1804,17 @@ class UIInspector(QScrollArea):
             self.sp_fx.setChecked(bool(elem.flip_x))
             self.sp_fy.setChecked(bool(elem.flip_y))
         elif isinstance(elem, TextElement):
+            self.txt_binding.setCurrentIndex(self._match_text_binding(elem))
             self.txt_edit.setPlainText(elem.text)
-            self.txt_font_mode.setCurrentText(elem.font_mode)
+            _set_combo_data(self.txt_font_mode, elem.font_mode)
             self._refill_font_combo(elem.font_mode, elem.font)
             self._refill_color_combo(elem.font_mode, elem.font, elem.color)
             self.txt_color_expr.setText(elem.color_expr)
-            self.txt_align.setCurrentText(elem.text_align)
+            self.txt_align_seg.set_value(elem.text_align)
             self.txt_wrap.setChecked(bool(elem.wrap))
             self.txt_spacing.setValue(int(elem.line_spacing))
         elif isinstance(elem, BarElement):
+            self.bar_binding.setCurrentIndex(self._match_bar_binding(elem))
             self.bar_val.setText(elem.value_expr)
             self.bar_max.setText(elem.max_expr)
             self.bar_bg.set_value(elem.bg_sprite)
@@ -1420,6 +1825,7 @@ class UIInspector(QScrollArea):
             self.bar_fill_col.set_color(elem.fill_color)
             self.bar_dir.setCurrentText(elem.direction)
         elif isinstance(elem, IconElement):
+            self.ic_binding.setCurrentIndex(self._match_icon_binding(elem))
             self.ic_source.setCurrentText(elem.icon_source)
             self._refill_icon_nid_combo(elem.icon_source, elem.icon_nid)
             ix = elem.icon_index[0] if len(elem.icon_index) >= 1 else 0
@@ -1441,16 +1847,18 @@ class UIInspector(QScrollArea):
                 known.insert(0, elem.slot_name)
             self.slot_name.addItems(known)
             self.slot_name.setCurrentText(elem.slot_name)
+            self._update_slot_desc(elem.slot_name)
             self.slot_args.setText(elem.slot_args)
             self.slot_placeholder.setText(elem.placeholder_label)
         elif isinstance(elem, RepeaterElement):
+            self.rep_binding.setCurrentIndex(self._match_repeater_binding(elem))
             self.rep_items.setText(elem.items_expr)
             self.rep_item_var.setText(elem.item_var)
             self.rep_index_var.setText(elem.index_var)
             self.rep_max.setValue(int(elem.max_items))
         elif isinstance(elem, ButtonElement):
             self.btn_label.setText(elem.label)
-            self.btn_font_mode.setCurrentText(elem.font_mode)
+            _set_combo_data(self.btn_font_mode, elem.font_mode)
             self._refill_btn_font_combo(elem.font_mode, elem.font)
             self.btn_color.setText(elem.color)
             self.btn_focus_color.setText(elem.focus_color)
@@ -1503,65 +1911,91 @@ class UIInspector(QScrollArea):
     def _update_element_enabled_states(self, elem: UIElementPrefab) -> None:
         h_stretch = elem.h_align == 'stretch'
         v_stretch = elem.v_align == 'stretch'
+        _set_form_row_visible(self._el_pos_form, self._el_w_row, not h_stretch)
+        _set_form_row_visible(self._el_pos_form, self._el_h_row, not v_stretch)
         self.el_w.setEnabled(not h_stretch and elem.width_mode != 'auto')
-        self.el_w_mode.setEnabled(not h_stretch)
         self.el_h.setEnabled(not v_stretch and elem.height_mode != 'auto')
-        self.el_h_mode.setEnabled(not v_stretch)
+        _set_form_row_visible(self._el_pos_form, self._el_margin_row, h_stretch or v_stretch)
         self.el_mr.setEnabled(h_stretch)
         self.el_mb.setEnabled(v_stretch)
+
+        is_resp = (
+            elem.h_align != 'left'
+            or elem.v_align != 'top'
+            or elem.width_mode != 'px'
+            or elem.height_mode != 'px'
+            or elem.pos_unit != 'px'
+        )
+        _set_form_row_visible(self._el_pos_form, self._el_resp_row, is_resp)
+        if is_resp:
+            self.el_resp_lbl.setText(f'Anchor: {elem.h_align} / {elem.v_align}')
+
         is_container = elem.element_type in CONTAINER_TYPES
-        self.el_flow_box.setVisible(is_container)
-        self.el_flow_box.setEnabled(is_container)
+        _set_form_row_visible(self._el_pad_form, self._el_pad_row, is_container)
+        self.el_flow_grp.setVisible(is_container)
         has_flow = is_container and elem.layout_mode != 'none'
         is_grid = is_container and elem.layout_mode == 'grid'
-        self.el_sp_x.setEnabled(has_flow)
-        self.el_sp_y.setEnabled(has_flow)
-        self.el_grid_cols.setEnabled(is_grid)
-        self.el_cell_w.setEnabled(is_grid)
-        self.el_cell_h.setEnabled(is_grid)
+        _set_form_row_visible(self._el_flow_form, self._el_sp_row, has_flow)
+        _set_form_row_visible(self._el_flow_form, self.el_grid_cols, is_grid)
+        _set_form_row_visible(self._el_flow_form, self._el_cell_row, is_grid)
+
+        _set_form_row_visible(self._el_adv_form, self._txt_color_expr_wrap, isinstance(elem, TextElement))
+
+        adv_count = (
+            (1 if elem.opacity < 0.999 else 0)
+            + (1 if elem.condition else 0)
+            + (1 if elem.help_text else 0)
+            + (1 if elem.pos_unit != 'px' else 0)
+            + (1 if isinstance(elem, TextElement) and elem.color_expr else 0)
+        )
+        self.el_tabs.setTabText(2, f'Advanced ({adv_count})' if adv_count else 'Advanced')
 
         if isinstance(elem, PanelElement):
-            is_cs = elem.scale_mode == 'custom_slice'
-            for sb in (self.pan_sl, self.pan_sr, self.pan_st, self.pan_sb):
-                sb.setEnabled(is_cs)
-            self.pan_gem_type.setEnabled(elem.gems != 'none')
+            _set_form_row_visible(self._pan_form, self._pan_slice_row, elem.scale_mode == 'custom_slice')
+            _set_form_row_visible(self._pan_form, self.pan_color, elem.scale_mode == 'solid' or not elem.sprite)
+            self.pan_gem_type.setVisible(elem.gems != 'none')
         elif isinstance(elem, SpriteElement):
             is_pano = elem.source == 'panorama'
-            self.sp_selector.setEnabled(not is_pano)
-            self.sp_pano.setEnabled(is_pano)
-            is_cs = elem.scale_mode == 'custom_slice'
-            for sb in (self.sp_sl, self.sp_sr, self.sp_st, self.sp_sb):
-                sb.setEnabled(is_cs)
-            for sb in (self.sp_sx, self.sp_sy, self.sp_sw, self.sp_sh):
-                sb.setEnabled(bool(elem.use_subrect))
+            _set_form_row_visible(self._sp_form, self.sp_selector, not is_pano)
+            _set_form_row_visible(self._sp_form, self.sp_pano, is_pano)
+            _set_form_row_visible(self._sp_form, self._sp_slice_row, elem.scale_mode == 'custom_slice')
+            _set_form_row_visible(self._sp_form, self._sp_sub_row, bool(elem.use_subrect))
+        elif isinstance(elem, TextElement):
+            is_multi = bool(elem.wrap) or ('\n' in elem.text) or ('{br}' in elem.text)
+            _set_form_row_visible(self._txt_form, self.txt_spacing, is_multi)
         elif isinstance(elem, IconElement):
             is_expr = elem.icon_source == 'expr'
             is_sheet = elem.icon_source in ('icons16', 'icons32', 'icons80')
-            self.ic_nid.setEnabled(not is_expr)
-            self.ic_x.setEnabled(is_sheet)
-            self.ic_y.setEnabled(is_sheet)
-            self.ic_expr.setEnabled(is_expr)
+            _set_form_row_visible(self._ic_form, self.ic_nid, not is_expr)
+            _set_form_row_visible(self._ic_form, self._ic_idx_row, is_sheet)
+            _set_form_row_visible(self._ic_form, self._ic_expr_wrap, is_expr)
         elif isinstance(elem, PortraitElement):
             needs_nid = elem.portrait_source in ('unit', 'portrait', 'faction')
-            self.pt_nid.setEnabled(needs_nid)
-            self.pt_expr.setEnabled(elem.portrait_source == 'expr')
+            _set_form_row_visible(self._pt_form, self.pt_nid, needs_nid)
+            _set_form_row_visible(self._pt_form, self._pt_expr_wrap, elem.portrait_source == 'expr')
         elif isinstance(elem, ButtonElement):
             has_arg = elem.action_type in ('call_event', 'open_screen', 'set_game_var')
-            self.btn_action_arg.setEnabled(has_arg)
-            self.btn_action_val.setEnabled(elem.action_type == 'set_game_var')
+            _set_form_row_visible(self._btn_form, self.btn_action_arg, has_arg)
+            _set_form_row_visible(self._btn_form, self.btn_action_val, elem.action_type == 'set_game_var')
         elif isinstance(elem, MenuElement):
             is_visual = elem.menu_style == 'visual_choice'
-            is_grid = elem.menu_style == 'grid_choice'
-            self.mn_deco_mode.setEnabled(is_visual)
-            self.mn_deco_expr.setEnabled(is_visual and elem.decoration_mode != 'none')
-            self.mn_data_type.setEnabled(is_grid)
-            self.mn_orient.setEnabled(is_grid)
-            self.mn_cols.setEnabled(is_grid)
+            is_grid_m = elem.menu_style == 'grid_choice'
+            _set_form_row_visible(self._mn_form, self.mn_deco_mode, is_visual)
+            _set_form_row_visible(self._mn_form, self.mn_deco_expr, is_visual and elem.decoration_mode != 'none')
+            _set_form_row_visible(self._mn_form, self.mn_data_type, is_grid_m)
+            _set_form_row_visible(self._mn_form, self.mn_orient, is_grid_m)
+            _set_form_row_visible(self._mn_form, self._mn_grid_row, is_grid_m)
             has_arg = elem.action_type in ('call_event', 'open_screen', 'set_game_var')
-            self.mn_action_arg.setEnabled(has_arg)
-            self.mn_action_val.setEnabled(elem.action_type == 'set_game_var')
+            _set_form_row_visible(self._mn_form, self.mn_action_arg, has_arg)
+            _set_form_row_visible(self._mn_form, self.mn_action_val, elem.action_type == 'set_game_var')
         elif isinstance(elem, RadialMenuElement):
-            self.rm_action_arg.setEnabled(elem.action_type in ('call_event', 'open_screen', 'set_game_var'))
+            has_arg = elem.action_type in ('call_event', 'open_screen', 'set_game_var')
+            _set_form_row_visible(self._rm_form, self.rm_action_arg, has_arg)
+        self._type_stack.updateGeometry()
+
+    def _update_slot_desc(self, slot_name: str) -> None:
+        desc = SLOT_DESCRIPTIONS.get(slot_name, 'Custom engine slot - rendered dynamically by the active game state.')
+        self.slot_desc_lbl.setText(desc)
 
     def _refill_panorama_combo(self, current: Optional[str]) -> None:
         self.sp_pano.clear()
@@ -1629,6 +2063,95 @@ class UIInspector(QScrollArea):
     # ------------------------------------------------------------------
     # Handlers (user edits only)
     # ------------------------------------------------------------------
+    def _apply_visual_preserving_anchor(self, obj, new_h: str, new_v: str) -> None:
+        rects = self._layout_provider() if self._layout_provider is not None else None
+        pos_unit = getattr(obj, 'pos_unit', 'px')
+        if rects is not None and pos_unit == 'px':
+            (ox, oy, ow, oh), (px, py, pw, ph) = rects
+            if new_h != obj.h_align:
+                nx, mr = _convert_axis_for_anchor(ox, ow, px, pw, new_h)
+                obj.x = nx
+                if mr is not None:
+                    obj.margin_right = mr
+                elif obj.h_align == 'stretch' and obj.width_mode == 'px':
+                    obj.width = max(1, ow)
+            if new_v != obj.v_align:
+                ny, mb = _convert_axis_for_anchor(oy, oh, py, ph, new_v)
+                obj.y = ny
+                if mb is not None:
+                    obj.margin_bottom = mb
+                elif obj.v_align == 'stretch' and obj.height_mode == 'px':
+                    obj.height = max(1, oh)
+        obj.h_align = new_h
+        obj.v_align = new_v
+
+    def _on_scr_anchor_changed(self, new_h: str, new_v: str) -> None:
+        if self._loading or self._screen is None:
+            return
+        self._apply_visual_preserving_anchor(self._screen, new_h, new_v)
+        self.refresh_geometry()
+        self._update_screen_enabled_states(self._screen)
+        self.changed.emit('Change screen anchor', True)
+
+    def _on_el_anchor_changed(self, new_h: str, new_v: str) -> None:
+        if self._loading or self._elem is None:
+            return
+        self._apply_visual_preserving_anchor(self._elem, new_h, new_v)
+        self.refresh_geometry()
+        self._update_element_enabled_states(self._elem)
+        self.changed.emit('Change element anchor', True)
+
+    def _convert_obj_to_fixed_pixels(self, obj) -> None:
+        rects = self._layout_provider() if self._layout_provider is not None else None
+        if rects is not None:
+            (ox, oy, ow, oh), (px, py, _pw, _ph) = rects
+            obj.x = int(ox - px)
+            obj.y = int(oy - py)
+            obj.width = max(1, int(ow))
+            obj.height = max(1, int(oh))
+        obj.h_align = 'left'
+        obj.v_align = 'top'
+        obj.width_mode = 'px'
+        obj.height_mode = 'px'
+        obj.margin_right = 0
+        obj.margin_bottom = 0
+        if hasattr(obj, 'pos_unit'):
+            obj.pos_unit = 'px'
+
+    def convert_screen_to_fixed_pixels(self) -> None:
+        if self._loading or self._screen is None:
+            return
+        self._convert_obj_to_fixed_pixels(self._screen)
+        self._loading = True
+        try:
+            self._populate_screen(self._screen)
+        finally:
+            self._loading = False
+        self.changed.emit('Convert screen to fixed pixels', True)
+
+    def convert_element_to_fixed_pixels(self) -> None:
+        if self._loading or self._elem is None:
+            return
+        self._convert_obj_to_fixed_pixels(self._elem)
+        self._loading = True
+        try:
+            self._populate_element(self._elem)
+        finally:
+            self._loading = False
+        self.changed.emit('Convert element to fixed pixels', True)
+
+    def _on_scr_target_changed(self) -> None:
+        val = self.scr_target.currentData()
+        if val:
+            self._set_scr_and_refresh_enabled('target', val, 'Change screen target')
+
+    def _on_slot_name_changed(self, value: str) -> None:
+        if self._loading or not isinstance(self._elem, SlotElement):
+            return
+        clean = (value or '').strip()
+        self._update_slot_desc(clean)
+        self._set_el('slot_name', clean, 'Change slot name', True)
+
     def nid_done_editing(self) -> None:
         if self._loading or self._screen is None:
             return
@@ -1664,7 +2187,7 @@ class UIInspector(QScrollArea):
             self.changed.emit(label, True)
 
     def _set_scr(self, attr: str, value, label: str, commit_now: bool) -> None:
-        if self._loading or self._screen is None:
+        if self._loading or self._screen is None or not hasattr(self._screen, attr):
             return
         if getattr(self._screen, attr) == value:
             return
@@ -1672,14 +2195,14 @@ class UIInspector(QScrollArea):
         self.changed.emit(label, commit_now)
 
     def _set_scr_and_refresh_enabled(self, attr: str, value, label: str) -> None:
-        if self._loading or self._screen is None:
+        if self._loading or self._screen is None or not hasattr(self._screen, attr):
             return
         setattr(self._screen, attr, value)
         self._update_screen_enabled_states(self._screen)
         self.changed.emit(label, True)
 
     def _set_el(self, attr: str, value, label: str, commit_now: bool) -> None:
-        if self._loading or self._elem is None:
+        if self._loading or self._elem is None or not hasattr(self._elem, attr):
             return
         if getattr(self._elem, attr) == value:
             return
@@ -1687,7 +2210,7 @@ class UIInspector(QScrollArea):
         self.changed.emit(label, commit_now)
 
     def _set_el_and_refresh_enabled(self, attr: str, value, label: str) -> None:
-        if self._loading or self._elem is None:
+        if self._loading or self._elem is None or not hasattr(self._elem, attr):
             return
         setattr(self._elem, attr, value)
         self._update_element_enabled_states(self._elem)
@@ -1705,6 +2228,128 @@ class UIInspector(QScrollArea):
         self._loading = False
         self.changed.emit('Change sprite source', True)
 
+    @staticmethod
+    def _match_text_binding(elem: TextElement) -> int:
+        txt = elem.text
+        col = (elem.color_expr or '').strip()
+        for idx, (_label, tpl, col_expr, _help) in enumerate(TEXT_DATA_PRESETS):
+            if tpl is None:
+                continue
+            if txt == tpl and col == (col_expr or '').strip():
+                return idx
+        return 0
+
+    @staticmethod
+    def _match_bar_binding(elem: BarElement) -> int:
+        ve = (elem.value_expr or '').strip()
+        me = (elem.max_expr or '').strip()
+        for idx, (_label, pv, pm) in enumerate(BAR_DATA_PRESETS):
+            if pv is None:
+                continue
+            if ve == pv and me == (pm or ''):
+                return idx
+        return 0
+
+    @staticmethod
+    def _match_icon_binding(elem: IconElement) -> int:
+        src = elem.icon_source
+        expr = (elem.expr or '').strip()
+        for idx, (_label, psrc, pexpr) in enumerate(ICON_DATA_PRESETS):
+            if psrc is None:
+                continue
+            if src == psrc and expr == (pexpr or ''):
+                return idx
+        return 0
+
+    @staticmethod
+    def _match_repeater_binding(elem: RepeaterElement) -> int:
+        expr = (elem.items_expr or '').strip()
+        for idx, (_label, pexpr) in enumerate(REPEATER_SOURCE_PRESETS):
+            if pexpr is None:
+                continue
+            if expr == pexpr:
+                return idx
+        return 0
+
+    def _on_text_binding_changed(self, idx: int) -> None:
+        if self._loading or not isinstance(self._elem, TextElement):
+            return
+        if idx < 0 or idx >= len(TEXT_DATA_PRESETS):
+            return
+        label, tpl, col_expr, help_tpl = TEXT_DATA_PRESETS[idx]
+        if tpl is None:
+            return
+        known_helps = {h for (_l, _t, _c, h) in TEXT_DATA_PRESETS if h}
+        self._elem.text = tpl
+        if col_expr is not None:
+            self._elem.color_expr = col_expr
+        if help_tpl and (not self._elem.help_text or self._elem.help_text in known_helps):
+            self._elem.help_text = help_tpl
+        self._loading = True
+        try:
+            self.txt_edit.setPlainText(self._elem.text)
+            self.txt_color_expr.setText(self._elem.color_expr)
+            self.el_help.setText(self._elem.help_text)
+            self._update_element_enabled_states(self._elem)
+        finally:
+            self._loading = False
+        self.changed.emit(f'Bind text: {label}', True)
+
+    def _on_bar_binding_changed(self, idx: int) -> None:
+        if self._loading or not isinstance(self._elem, BarElement):
+            return
+        if idx < 0 or idx >= len(BAR_DATA_PRESETS):
+            return
+        label, val_expr, max_expr = BAR_DATA_PRESETS[idx]
+        if val_expr is None:
+            return
+        self._elem.value_expr = val_expr
+        self._elem.max_expr = max_expr or '100'
+        self._loading = True
+        try:
+            self.bar_val.setText(self._elem.value_expr)
+            self.bar_max.setText(self._elem.max_expr)
+        finally:
+            self._loading = False
+        self.changed.emit(f'Bind bar: {label}', True)
+
+    def _on_icon_binding_changed(self, idx: int) -> None:
+        if self._loading or not isinstance(self._elem, IconElement):
+            return
+        if idx < 0 or idx >= len(ICON_DATA_PRESETS):
+            return
+        label, src, expr = ICON_DATA_PRESETS[idx]
+        if src is None:
+            return
+        self._elem.icon_source = src
+        self._elem.icon_nid = None
+        self._elem.expr = expr or ''
+        self._loading = True
+        try:
+            self.ic_source.setCurrentText(self._elem.icon_source)
+            self._refill_icon_nid_combo(self._elem.icon_source, None)
+            self.ic_expr.setText(self._elem.expr)
+            self._update_element_enabled_states(self._elem)
+        finally:
+            self._loading = False
+        self.changed.emit(f'Bind icon: {label}', True)
+
+    def _on_repeater_binding_changed(self, idx: int) -> None:
+        if self._loading or not isinstance(self._elem, RepeaterElement):
+            return
+        if idx < 0 or idx >= len(REPEATER_SOURCE_PRESETS):
+            return
+        label, items_expr = REPEATER_SOURCE_PRESETS[idx]
+        if items_expr is None:
+            return
+        self._elem.items_expr = items_expr
+        self._loading = True
+        try:
+            self.rep_items.setText(self._elem.items_expr)
+        finally:
+            self._loading = False
+        self.changed.emit(f'Bind list: {label}', True)
+
     def _on_text_changed(self) -> None:
         if self._loading or not isinstance(self._elem, TextElement):
             return
@@ -1712,6 +2357,12 @@ class UIInspector(QScrollArea):
         if self._elem.text == val:
             return
         self._elem.text = val
+        self._loading = True
+        try:
+            self.txt_binding.setCurrentIndex(self._match_text_binding(self._elem))
+        finally:
+            self._loading = False
+        self._update_element_enabled_states(self._elem)
         self.changed.emit('Edit text', False)
 
     def _on_font_mode_changed(self, value: str) -> None:
@@ -1843,7 +2494,7 @@ class UIInspector(QScrollArea):
         self._loading = True
         self._refill_overrides_list(self._screen)
         self.scr_ov_list.setCurrentRow(len(self._screen.resolution_overrides) - 1)
-        self._update_override_buttons()
+        self._update_screen_enabled_states(self._screen)
         self._loading = False
         self.changed.emit('Add resolution override', True)
 
@@ -1866,7 +2517,7 @@ class UIInspector(QScrollArea):
             self._loading = True
             self._refill_overrides_list(self._screen)
             self.scr_ov_list.setCurrentRow(row)
-            self._update_override_buttons()
+            self._update_screen_enabled_states(self._screen)
             self._loading = False
             self.changed.emit('Edit resolution override', True)
 
@@ -1881,6 +2532,6 @@ class UIInspector(QScrollArea):
         self._refill_overrides_list(self._screen)
         if self._screen.resolution_overrides:
             self.scr_ov_list.setCurrentRow(min(row, len(self._screen.resolution_overrides) - 1))
-        self._update_override_buttons()
+        self._update_screen_enabled_states(self._screen)
         self._loading = False
         self.changed.emit('Delete resolution override', True)

@@ -1094,18 +1094,8 @@ class Trade(Simple):
         bg_surf_width = 104
         menu1_x = (WINWIDTH // 2 - bg_surf_width) // 2
         menu2_x = WINWIDTH // 2 + (WINWIDTH // 2 - bg_surf_width) // 2
-        banner_w = self.trade_name_surf.get_width()
-        banner1_x = menu1_x + (bg_surf_width - banner_w) // 2
-        banner2_x = menu2_x + (bg_surf_width - banner_w) // 2
 
-        # Draw trade names
-        surf.blit(self.trade_name_surf, (banner1_x, -1))
-        surf.blit(self.trade_name_surf, (banner2_x, -1))
-        name_font = get_font('ui_choice', 'text')
-        name_font.blit(self.owner.name, surf, (banner1_x + banner_w // 2 - name_font.width(self.owner.name)//2, 0))
-        name_font.blit(self.partner.name, surf, (banner2_x + banner_w // 2 - name_font.width(self.partner.name)//2, 0))
-
-        # Draw Portraits
+        # Draw Portraits first so unit nameplates remain clearly legible
         # Owner
         portrait_size = (96, 68)
         owner_surf = icons.get_portrait_with_size(self.owner, *portrait_size)
@@ -1117,6 +1107,20 @@ class Trade(Simple):
         partner_surf = icons.get_portrait_with_size(self.partner, *portrait_size)
         if partner_surf:
             surf.blit(partner_surf, (menu2_x + (bg_surf_width - partner_surf.get_width()) // 2, 0))
+
+        # Draw trade names docked on the outer edges (GBA-style, not hidden behind portraits)
+        banner_w = self.trade_name_surf.get_width()
+        banner1_x = -4
+        banner2_x = WINWIDTH - banner_w + 4
+        surf.blit(self.trade_name_surf, (banner1_x, -1))
+        surf.blit(self.trade_name_surf, (banner2_x, -1))
+        name_font = get_font('ui_choice', 'text')
+        owner_w = name_font.width(self.owner.name)
+        partner_w = name_font.width(self.partner.name)
+        owner_name_x = max(2, banner1_x + (banner_w - owner_w) // 2)
+        partner_name_x = min(WINWIDTH - 2 - partner_w, banner2_x + (banner_w - partner_w) // 2)
+        name_font.blit(self.owner.name, surf, (owner_name_x, 0))
+        name_font.blit(self.partner.name, surf, (partner_name_x, 0))
 
         if self.menu1.info_flag:
             self.menu2.draw(surf)
@@ -2239,6 +2243,10 @@ class KeyboardMenu(Table):
 
         # Build background
         self.backsurf = SPRITES.get('NamingScreen')
+        bw = self.backsurf.get_width() if self.backsurf else 240
+        bh = self.backsurf.get_height() if self.backsurf else 160
+        self.origin = ((WINWIDTH - bw) // 2, (WINHEIGHT - bh) // 2)
+        self.topleft = (self.origin[0] + 9, self.origin[1] + 42)
 
         super().__init__(None, self.options, (7, 26), self.topleft, self.backsurf, None)
 
@@ -2260,10 +2268,11 @@ class KeyboardMenu(Table):
             self.name += character
 
     def draw(self, surf):
-        surf.blit(self.backsurf, (0, 0))
+        ox, oy = getattr(self, 'origin', (0, 0))
+        surf.blit(self.backsurf, (ox, oy))
 
         if self.header:
-            get_font('ui_choice-blue', 'text-blue').blit(self.header, surf, (3, 2))
+            get_font('ui_choice-blue', 'text-blue').blit(self.header, surf, (ox + 3, oy + 2))
 
         draw_scroll_bar = False
         if len(self.options) > self.rows * self.columns:
@@ -2294,15 +2303,16 @@ class KeyboardMenu(Table):
         else:
             get_font('ui_choice-grey', 'text-grey').blit("Nothing", surf, (self.topleft[0] + 16, self.topleft[1] + 4))
 
-        get_font('ui_choice', 'text').blit(self.name, surf, (6, 20))
+        get_font('ui_choice', 'text').blit(self.name, surf, (ox + 6, oy + 20))
 
         if len(self.name) < self.character_limit:
             self.draw_underscore(surf)
 
     def draw_underscore(self, surf):
+        ox, oy = getattr(self, 'origin', (0, 0))
         size = get_font('ui_choice', 'text').size(self.name)
-        left = 6 + size[0]
-        top = 17 + size[1]
+        left = ox + 6 + size[0]
+        top = oy + 17 + size[1]
         underscore = SPRITES.get('Underscore')
         surf.blit(underscore, (left, top))
 
@@ -2795,41 +2805,48 @@ class RadialMenu:
         base_font_key = 'ui_choice' if 'ui_choice' in FONT else 'text'
         font = FONT[base_font_key]
 
+        # create_base_surf rounds dimensions down to multiples of 8, so round up first
+        # to guarantee enough inner padding for the text without clipping.
+        def _ceil8(val: int) -> int:
+            return ((val + 7) // 8) * 8
+
         # 1. Opção Central ("Fight")
         is_center_active = (self.selection == 'CENTER')
         c_text = self.center_option
         cw, ch = font.width(c_text), font.height
 
-        box_w, box_h = max(36, cw + 10), ch + 8
+        box_w, box_h = _ceil8(max(40, cw + 12)), _ceil8(ch + 10)
         c_surf = create_base_surf(box_w, box_h, 'menu_bg_base')
+        actual_w, actual_h = c_surf.get_width(), c_surf.get_height()
         # Sem sufixo '-white', usa automaticamente a default_color da fonte (ex: new-white)
         c_color = f'{base_font_key}-yellow' if is_center_active else base_font_key
         if c_color in FONT:
-            FONT[c_color].blit(c_text, c_surf, ((box_w - cw) // 2, (box_h - ch) // 2))
+            FONT[c_color].blit(c_text, c_surf, ((actual_w - cw) // 2, (actual_h - ch) // 2))
         else:
-            font.blit(c_text, c_surf, ((box_w - cw) // 2, (box_h - ch) // 2))
-        surf.blit(c_surf, (cx - box_w // 2, cy - box_h // 2))
+            font.blit(c_text, c_surf, ((actual_w - cw) // 2, (actual_h - ch) // 2))
+        surf.blit(c_surf, (cx - actual_w // 2, cy - actual_h // 2))
 
         # 2. Nós do Anel com suporte a ui_choice e proteção contra overflow
         for idx, (name, (nx, ny)) in enumerate(zip(self.ring_options, self.node_positions)):
             is_active = (self.selection == idx)
             is_disabled = (name in self.disabled_options)
             nw, nh = font.width(name), font.height
-            node_w, node_h = max(32, nw + 8), nh + 6
+            node_w, node_h = _ceil8(max(40, nw + 12)), _ceil8(nh + 10)
 
             node_surf = create_base_surf(node_w, node_h, 'menu_bg_base')
+            actual_w, actual_h = node_surf.get_width(), node_surf.get_height()
             if is_disabled:
                 color_key = f'{base_font_key}-grey' if f'{base_font_key}-grey' in FONT else f'{base_font_key}-gray'
             else:
                 color_key = f'{base_font_key}-yellow' if is_active else base_font_key
 
             if color_key in FONT:
-                FONT[color_key].blit(name, node_surf, ((node_w - nw) // 2, (node_h - nh) // 2))
+                FONT[color_key].blit(name, node_surf, ((actual_w - nw) // 2, (actual_h - nh) // 2))
             else:
-                font.blit(name, node_surf, ((node_w - nw) // 2, (node_h - nh) // 2))
+                font.blit(name, node_surf, ((actual_w - nw) // 2, (actual_h - nh) // 2))
 
-            draw_x = max(2, min(surf_w - 2 - node_w, nx - node_w // 2))
-            draw_y = max(2, min(surf_h - 2 - node_h, ny - node_h // 2))
+            draw_x = max(2, min(surf_w - 2 - actual_w, nx - actual_w // 2))
+            draw_y = max(2, min(surf_h - 2 - actual_h, ny - actual_h // 2))
             surf.blit(node_surf, (draw_x, draw_y))
 
         return surf

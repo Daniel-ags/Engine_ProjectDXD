@@ -192,10 +192,20 @@ class ScrollingBackground(PanoramaBackground):
         self.x_index = 0
         self.scroll_counter = 0
         self.last_scroll_update = 0
+        self._scaled_cache = {}
 
     def _draw(self, surf, image):
         # Handle scroll
         current_time = engine.get_time()
+        orig_w, orig_h = image.get_size()
+        if orig_h > 0 and orig_h != WINHEIGHT:
+            cache_key = (id(image), WINHEIGHT)
+            scaled = self._scaled_cache.get(cache_key)
+            if scaled is None:
+                new_w = max(1, int(round(orig_w * WINHEIGHT / orig_h)))
+                scaled = engine.transform_scale(image, (new_w, WINHEIGHT))
+                self._scaled_cache[cache_key] = scaled
+            image = scaled
         width = image.get_width()
         self.scroll_counter = (current_time / self.scroll_speed) % width
         x_counter = -self.scroll_counter

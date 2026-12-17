@@ -32,6 +32,7 @@ from app.engine.info_menu.multi_desc import PageType, build_dialog_list
 
 from app.engine.ui import (
     DEFAULT_RENDERER,
+    Rect,
     build_info_menu_context,
     get_runtime_viewport,
     make_viewport,
@@ -72,20 +73,23 @@ class InfoMenuState(State):
         if not panorama:
             panorama = RESOURCES.panoramas.get('default_background')
         if panorama:
-            self.bg = background.PanoramaBackground(panorama)
-            if self.bg.panorama and self.bg.panorama.images:
-                for idx, img in enumerate(self.bg.panorama.images):
-                    if img.get_size() == (240, 160) and (WINWIDTH, WINHEIGHT) == (384, 240):
-                        top_box = engine.subsurface(img, (0, 0, 96, 86))
-                        bot_stripes = engine.subsurface(img, (0, 86, 96, 74))
-                        bot_scaled = engine.transform_scale(bot_stripes, (96, WINHEIGHT - 86))
-                        right = engine.subsurface(img, (96, 0, 144, 160))
-                        right_scaled = engine.transform_scale(right, (WINWIDTH - 96, WINHEIGHT))
-                        new_surf = engine.create_surface((WINWIDTH, WINHEIGHT))
-                        new_surf.blit(top_box, (0, 0))
-                        new_surf.blit(bot_scaled, (0, 86))
-                        new_surf.blit(right_scaled, (96, 0))
-                        self.bg.panorama.images[idx] = new_surf
+            if panorama.nid == 'info_menu_background' and (WINWIDTH, WINHEIGHT) != (240, 160):
+                self.bg = background.PanoramaBackground(panorama, autoscale=False)
+                if self.bg.panorama and self.bg.panorama.images:
+                    for idx, img in enumerate(self.bg.panorama.images):
+                        if img.get_size() == (240, 160) and WINWIDTH >= 96 and WINHEIGHT >= 86:
+                            top_box = engine.subsurface(img, (0, 0, 96, 86))
+                            bot_stripes = engine.subsurface(img, (0, 86, 96, 74))
+                            bot_scaled = engine.transform_scale(bot_stripes, (96, WINHEIGHT - 86))
+                            right = engine.subsurface(img, (96, 0, 144, 160))
+                            right_scaled = engine.transform_scale(right, (WINWIDTH - 96, WINHEIGHT))
+                            new_surf = engine.create_surface((WINWIDTH, WINHEIGHT))
+                            new_surf.blit(top_box, (0, 0))
+                            new_surf.blit(bot_scaled, (0, 86))
+                            new_surf.blit(right_scaled, (96, 0))
+                            self.bg.panorama.images[idx] = new_surf
+            else:
+                self.bg = background.PanoramaBackground(panorama)
         else:
             self.bg = None
 
@@ -161,8 +165,12 @@ class InfoMenuState(State):
         self.fatigue_surf: engine.Surface = None
         self.notes_surf: engine.Surface = None
         self.custom_page_surfs = {}
+        self._custom_slot_surfs: Dict[Any, Any] = {}
         self._registered_page_help = set()
         self._shell_help_registered = False
+        for pid in getattr(self, 'page_ids', ()):
+            self.info_graph.registry.setdefault(pid, [])
+        self.info_graph.registry.setdefault('growths', [])
 
     def build_arrows(self):
         self.left_arrow = gui.ScrollArrow('left', (WINWIDTH - 137, 3))
@@ -203,6 +211,38 @@ class InfoMenuState(State):
         else:
             unique_s = class_s = personal_s = status_s = []
         max_skills = max(1, int(getattr(target, 'max_skills', 0) or (DB.constants.value('max_skills') or 12))) if target is not None else None
+        combat_stats: Dict[str, Any] = {}
+        if target is not None and include_skills:
+            weapon = target.get_weapon() if hasattr(target, 'get_weapon') else None
+
+            def _safe_calc(fn, *args):
+                try:
+                    return fn(*args)
+                except Exception:
+                    return None
+
+            atk = _safe_calc(combat_calcs.damage, target, weapon)
+            hit = _safe_calc(combat_calcs.accuracy, target, weapon)
+            crit = _safe_calc(combat_calcs.crit_accuracy, target, weapon)
+            avo = _safe_calc(combat_calcs.avoid, target, weapon)
+            aspd = _safe_calc(combat_calcs.attack_speed, target, weapon)
+            if weapon:
+                min_rng = _safe_calc(item_system.minimum_range, target, weapon)
+                max_rng = _safe_calc(item_system.maximum_range, target, weapon)
+                if min_rng is not None and max_rng is not None:
+                    rng_str = f'{min_rng}-{max_rng}' if min_rng != max_rng else str(max_rng)
+                else:
+                    rng_str = '--'
+            else:
+                rng_str = '--'
+            combat_stats = {
+                'atk': str(atk) if atk is not None else '--',
+                'hit': str(hit) if hit is not None else '--',
+                'crit': str(crit) if crit is not None else '--',
+                'avoid': str(avo) if avo is not None else '--',
+                'attack_speed': str(aspd) if aspd is not None else '--',
+                'rng': rng_str,
+            }
         return build_info_menu_context(
             game, target,
             page_id=pid,
@@ -217,6 +257,7 @@ class InfoMenuState(State):
             personal_skills=personal_s,
             status_skills=status_s,
             max_skills=max_skills,
+            combat_stats=combat_stats,
         )
 
     def _default_pages(self, unit) -> List[Tuple[str, Optional[UIScreenPrefab]]]:
@@ -248,6 +289,10 @@ class InfoMenuState(State):
     def _refresh_pages(self, unit):
         self.active_pages = self._resolve_pages(unit)
         self.page_ids = [pid for pid, _ in self.active_pages]
+        if hasattr(self, 'info_graph') and self.info_graph is not None:
+            for pid in self.page_ids:
+                self.info_graph.registry.setdefault(pid, [])
+            self.info_graph.registry.setdefault('growths', [])
 
     def _get_page_screen(self, page_id: str) -> Optional[UIScreenPrefab]:
         for pid, screen in getattr(self, 'active_pages', ()):
@@ -504,48 +549,139 @@ class InfoMenuState(State):
                     self.transition_counter = 1
                     self.scroll_offset_x = in_offsets[0] if self.transition == 'RIGHT' else -in_offsets[0]
 
-    def _get_page_slot_renderers(self):
+    def _shift_registered_bbs(self, graph_state: str, start_idx: int, dx: int, dy: int):
+        if dx == 0 and dy == 0:
+            return
+        for bb in self.info_graph.registry.get(graph_state, [])[start_idx:]:
+            ax, ay, aw, ah = bb.aabb
+            bb.aabb = (ax + dx, ay + dy, aw, ah)
+
+    def _get_page_slot_renderers(
+        self,
+        page_offset: Tuple[int, int] = (0, 0),
+        graph_state: Optional[str] = None,
+        register_help: bool = True,
+    ):
+        ox, oy = int(page_offset[0]), int(page_offset[1])
+        target_state = graph_state or self._graph_state_for()
+        self.info_graph.registry.setdefault(target_state, [])
+        if not hasattr(self, '_custom_slot_surfs'):
+            self._custom_slot_surfs = {}
+
+        def _run_slot(slot_key: str, rect: Rect, build_fn, dy_adjust: int = 0):
+            cache_key = (target_state, slot_key, rect)
+            cached_surf = self._custom_slot_surfs.get(cache_key)
+            if cached_surf is None:
+                prev = len(self.info_graph.registry.get(target_state, []))
+                had_first = any(bb.first for bb in self.info_graph.registry.get(target_state, []))
+                cached_surf = build_fn()
+                if register_help:
+                    self._shift_registered_bbs(target_state, prev, ox + rect[0] - 96, oy + rect[1] + dy_adjust)
+                    if had_first:
+                        for bb in self.info_graph.registry.get(target_state, [])[prev:]:
+                            bb.first = False
+                else:
+                    del self.info_graph.registry[target_state][prev:]
+                self._custom_slot_surfs[cache_key] = cached_surf
+            return cached_surf
+
         def _personal(dest, rect, _elem, _ctx):
-            if not self.personal_data_surf:
-                self.personal_data_surf = self.create_personal_data_surf()
-            self.draw_stat_surf(self.personal_data_surf)
-            dest.blit(self.personal_data_surf, (rect[0], rect[1]))
+            use_growths = bool(self.growth_flag and self.state == 'personal_data')
+            slot_key = 'growths' if use_growths else 'personal_data'
+            surf = _run_slot(
+                slot_key,
+                rect,
+                lambda: self.create_personal_data_surf(
+                    growths=use_growths,
+                    panel_width=rect[2],
+                    panel_height=rect[3],
+                    top_offset=4,
+                    graph_state=target_state,
+                ),
+            )
+            if not use_growths:
+                self.draw_stat_surf(surf, panel_width=rect[2], top_offset=4)
+            dest.blit(surf, (rect[0], rect[1]))
 
         def _growths(dest, rect, _elem, _ctx):
-            if not self.growths_surf:
-                self.growths_surf = self.create_personal_data_surf(growths=True)
-            dest.blit(self.growths_surf, (rect[0], rect[1]))
+            surf = _run_slot(
+                'growths',
+                rect,
+                lambda: self.create_personal_data_surf(
+                    growths=True,
+                    panel_width=rect[2],
+                    panel_height=rect[3],
+                    top_offset=4,
+                    graph_state=target_state,
+                ),
+            )
+            dest.blit(surf, (rect[0], rect[1]))
 
         def _fatigue(dest, rect, _elem, _ctx):
             if DB.constants.value('fatigue') and self.unit.team == 'player' and game.game_vars.get('_fatigue'):
-                if not self.fatigue_surf:
-                    self.fatigue_surf = self.create_fatigue_surf()
-                dest.blit(self.fatigue_surf, (rect[0], rect[1]))
+                surf = _run_slot('fatigue', rect, lambda: self.create_fatigue_surf())
+                dest.blit(surf, (rect[0], rect[1]))
 
         def _equipment(dest, rect, _elem, _ctx):
-            if not self.equipment_surf:
-                self.equipment_surf = self.create_equipment_surf()
-            dest.blit(self.equipment_surf, (rect[0], rect[1]))
+            surf = _run_slot(
+                'equipment',
+                rect,
+                lambda: self.create_equipment_surf(
+                    panel_width=rect[2],
+                    panel_height=rect[3],
+                    top_offset=4,
+                    graph_state=target_state,
+                ),
+            )
+            dest.blit(surf, (rect[0], rect[1]))
 
         def _wexp(dest, rect, _elem, _ctx):
-            if not self.wexp_surf:
-                self.wexp_surf = self.create_wexp_surf()
-            dest.blit(self.wexp_surf, (rect[0], rect[1]))
+            surf = _run_slot(
+                'wexp',
+                rect,
+                lambda: self.create_wexp_surf(panel_width=rect[2], graph_state=target_state),
+                dy_adjust=-24,
+            )
+            dest.blit(surf, (rect[0], rect[1]))
 
         def _supports(dest, rect, _elem, _ctx):
-            if not self.support_surf:
-                self.support_surf = self.create_support_surf()
-            dest.blit(self.support_surf, (rect[0], rect[1]))
+            surf = _run_slot(
+                'supports',
+                rect,
+                lambda: self.create_support_surf(
+                    panel_width=rect[2],
+                    panel_height=rect[3],
+                    top_offset=4,
+                    graph_state=target_state,
+                ),
+            )
+            dest.blit(surf, (rect[0], rect[1]))
 
         def _skills(dest, rect, _elem, _ctx):
-            if not self.skill_surf:
-                self.skill_surf = self.create_skill_surf()
-            dest.blit(self.skill_surf, (rect[0], rect[1]))
+            surf = _run_slot(
+                'skills',
+                rect,
+                lambda: self.create_skill_surf(
+                    panel_width=rect[2],
+                    panel_height=rect[3],
+                    top_offset=4,
+                    graph_state=target_state,
+                ),
+            )
+            dest.blit(surf, (rect[0], rect[1]))
 
         def _notes(dest, rect, _elem, _ctx):
-            if not self.notes_surf:
-                self.notes_surf = self.create_notes_surf()
-            dest.blit(self.notes_surf, (rect[0], rect[1]))
+            surf = _run_slot(
+                'notes',
+                rect,
+                lambda: self.create_notes_surf(
+                    panel_width=rect[2],
+                    panel_height=rect[3],
+                    top_offset=4,
+                    graph_state=target_state,
+                ),
+            )
+            dest.blit(surf, (rect[0], rect[1]))
 
         return {
             'personal_data': _personal,
@@ -561,10 +697,13 @@ class InfoMenuState(State):
     def _render_custom_page(self, page_screen: UIScreenPrefab, page_w: int, page_h: int,
                             page_offset: Tuple[int, int]):
         graph_state = self._graph_state_for()
-        cache_key = (graph_state, page_w, page_h)
+        cache_key = (graph_state, page_w, page_h, page_offset)
         cached = self.custom_page_surfs.get(cache_key)
         if cached is not None:
             return cached
+        self.info_graph.registry.setdefault(graph_state, [])
+        need_help = graph_state not in self._registered_page_help
+        slot_bb_start = len(self.info_graph.registry.get(graph_state, []))
         page_idx = self.page_ids.index(self.state) if self.state in self.page_ids else 0
         ctx = self._build_ui_context(
             self.unit,
@@ -576,19 +715,41 @@ class InfoMenuState(State):
         vp = make_viewport(max(1, page_w), max(1, page_h))
         rendered = DEFAULT_RENDERER.render_screen(
             page_screen, ctx, viewport=vp,
-            slot_renderers=self._get_page_slot_renderers(),
+            slot_renderers=self._get_page_slot_renderers(
+                page_offset=page_offset,
+                graph_state=graph_state,
+                register_help=need_help,
+            ),
             use_cache=False,
         )
         page_surf = engine.create_surface((max(1, page_w), max(1, page_h)), transparent=True)
         sx, sy, _, _ = rendered.layout.screen_rect
         page_surf.blit(rendered.surface, (sx, sy))
         self.custom_page_surfs[cache_key] = page_surf
-        if graph_state not in self._registered_page_help:
+        if need_help:
+            if sx != 0 or sy != 0:
+                self._shift_registered_bbs(graph_state, slot_bb_start, sx, sy)
+            ox, oy = int(page_offset[0]), int(page_offset[1])
+            plain_regions = []
+            items_by_uid = {str(getattr(it, 'uid', '')): it for it in getattr(self.unit, 'items', [])}
+            first_registered = any(bb.first for bb in self.info_graph.registry.get(graph_state, []))
+            for reg in rendered.help_regions_in_viewport():
+                if reg.text.startswith('__item_help__:'):
+                    uid_key = reg.text.split(':', 1)[1]
+                    item_obj = items_by_uid.get(uid_key)
+                    if item_obj is not None:
+                        rx, ry, rw, rh = reg.rect
+                        dlg_list = build_dialog_list(item_obj, PageType.ITEM, unit=self.unit)
+                        self.info_graph.register((rx + ox, ry + oy, rw, rh), dlg_list, graph_state, first=(not first_registered))
+                        first_registered = True
+                        continue
+                plain_regions.append(reg)
             register_with_info_graph(
                 self.info_graph,
-                rendered.help_regions_in_viewport(),
+                plain_regions,
                 graph_state,
                 offset=page_offset,
+                first_nid=('' if first_registered else None),
             )
             self._registered_page_help.add(graph_state)
         return page_surf
@@ -634,6 +795,10 @@ class InfoMenuState(State):
             self.draw_notes_surf(main_surf)
 
     def _draw_custom_shell(self, surf):
+        for pid in self.page_ids:
+            self.info_graph.registry.setdefault(pid, [])
+        self.info_graph.registry.setdefault('growths', [])
+
         page_screen = self._get_page_screen(self.state)
         page_idx = self.page_ids.index(self.state) if self.state in self.page_ids else 0
         page_title = (page_screen.name if page_screen and page_screen.name else self.state.replace('_', ' ').title())
@@ -643,6 +808,7 @@ class InfoMenuState(State):
         )
         vp = get_runtime_viewport(game)
         num_states = len(self.page_ids)
+        pre_render_counts = {s: len(bbs) for s, bbs in self.info_graph.registry.items()}
 
         def _bg(dest, rect, _elem, _ctx):
             if self.bg:
@@ -652,7 +818,11 @@ class InfoMenuState(State):
 
         def _portrait_section(dest, rect, _elem, _ctx):
             if not self.portrait_surf:
+                prev_all = {s: len(bbs) for s, bbs in self.info_graph.registry.items()}
                 self.portrait_surf = self.create_portrait_section()
+                if rect[0] != 0 or rect[1] != 0:
+                    for s, start_i in prev_all.items():
+                        self._shift_registered_bbs(s, start_i, rect[0], rect[1])
             section = self.portrait_surf.copy()
             if self.transparency:
                 section = image_mods.make_translucent(section, self.transparency)
@@ -687,6 +857,9 @@ class InfoMenuState(State):
                 if not self.hp_surf:
                     self.hp_surf = self.create_hp_section()
                 hp_s = self.hp_surf
+            if not self._shell_help_registered and not getattr(_elem, 'help_text', ''):
+                hp_desc = text_funcs.translate_and_text_evaluate('HP_desc', unit=self.unit)
+                self.info_graph.register((rect[0], rect[1], max(rect[2], 64), max(rect[3], 16)), hp_desc, 'all')
             if self.transparency:
                 hp_s = image_mods.make_translucent(hp_s, self.transparency)
             dest.blit(hp_s, (rect[0], rect[1] + self.scroll_offset_y))
@@ -714,7 +887,7 @@ class InfoMenuState(State):
         def _page_arrows(dest, rect, _elem, _ctx):
             if num_states > 1:
                 self.left_arrow.topleft = (rect[0], rect[1])
-                self.right_arrow.topleft = (max(rect[0], rect[0] + rect[2] - 16), rect[1])
+                self.right_arrow.topleft = (max(rect[0], rect[0] + rect[2] - 8), rect[1])
                 self.draw_top_arrows(dest)
 
         def _page_content(dest, rect, _elem, _ctx):
@@ -753,10 +926,39 @@ class InfoMenuState(State):
         )
         if rendered is None:
             return False
-        if not self._shell_help_registered:
-            register_with_info_graph(self.info_graph, rendered.help_regions_in_viewport(), 'all')
-            self._shell_help_registered = True
         sx, sy, _, _ = rendered.layout.screen_rect
+        if sx != 0 or sy != 0:
+            for s, start_i in pre_render_counts.items():
+                self._shift_registered_bbs(s, start_i, sx, sy)
+        if not self._shell_help_registered:
+            regions = list(rendered.help_regions_in_viewport())
+            registered_nids = {r.nid for r in regions}
+            # Fallback for older saved info_menu_shell prefabs whose standard text elements
+            # predate default help_text bindings: keep their tooltips tracking element position.
+            fallback_specs = (
+                ('unit_name', '{unit_display_name}', ctx.local_args.get('unit_desc', '')),
+                ('class_name', '{class_name}', ctx.local_args.get('class_desc', '')),
+                ('lv_exp', '{level}', ctx.local_args.get('lv_desc', '')),
+            )
+            shell_screens = DB.ui_screens.find_by_target('info_menu') if DB.ui_screens else []
+            active_shell = shell_screens[0] if shell_screens else None
+            if active_shell is not None:
+                from app.engine.ui.help import HelpRegion
+                for elem in active_shell.iter_elements():
+                    if not elem.visible or elem.element_type != 'text' or elem.nid in registered_nids:
+                        continue
+                    if getattr(elem, 'help_text', ''):
+                        continue
+                    txt_val = getattr(elem, 'text', '') or ''
+                    for f_nid, f_token, f_desc in fallback_specs:
+                        if f_desc and (elem.nid == f_nid or f_token in txt_val):
+                            erect = rendered.layout.rect_in_viewport(elem.nid)
+                            if erect is not None:
+                                regions.append(HelpRegion(nid=elem.nid, rect=erect, text=str(f_desc)))
+                                registered_nids.add(elem.nid)
+                            break
+            register_with_info_graph(self.info_graph, regions, 'all', first_nid='')
+            self._shell_help_registered = True
         surf.blit(rendered.surface, (sx, sy))
         return True
 
@@ -983,29 +1185,40 @@ class InfoMenuState(State):
             top_surf = image_mods.make_translucent(top_surf, self.transparency)
         surf.blit(top_surf, (0, self.scroll_offset_y)) 
 
-    def draw_stat_surf(self, surf):
-        col_width = (WINWIDTH - 96 - 16) // 2
+    def draw_stat_surf(self, surf, panel_width: Optional[int] = None, top_offset: int = 24):
+        surf_w = panel_width if panel_width else (WINWIDTH - 96)
+        col_width = (surf_w - 16) // 2
         val_offset = col_width * 39 // 64
         col1_val_x = 8 + val_offset
         col2_val_x = 8 + col_width + val_offset
         for idx, stat_nid in enumerate(self.left_stats):
-            icons.draw_stat(surf, stat_nid, self.unit, (col1_val_x, 16 * idx + 24))
+            icons.draw_stat(surf, stat_nid, self.unit, (col1_val_x, 16 * idx + top_offset))
 
         for idx, stat_nid in enumerate(self.right_stats):
-            icons.draw_stat(surf, stat_nid, self.unit, (col2_val_x, 16 * idx + 24))
+            icons.draw_stat(surf, stat_nid, self.unit, (col2_val_x, 16 * idx + top_offset))
 
-    def create_personal_data_surf(self, growths=False):
-        if growths:
+    def create_personal_data_surf(
+        self,
+        growths=False,
+        panel_width: Optional[int] = None,
+        panel_height: Optional[int] = None,
+        top_offset: int = 24,
+        graph_state: Optional[str] = None,
+    ):
+        if graph_state:
+            state = graph_state
+        elif growths:
             state = 'growths'
         else:
             state = 'personal_data'
 
-        menu_size = WINWIDTH - 96, WINHEIGHT
-        surf = engine.create_surface(menu_size, transparent=True)
+        surf_w = panel_width if panel_width else (WINWIDTH - 96)
+        surf_h = panel_height if panel_height else WINHEIGHT
+        surf = engine.create_surface((surf_w, surf_h), transparent=True)
 
         lbl_color = self._info_color('yellow')
         val_color = self._info_color('blue')
-        col_width = (WINWIDTH - 96 - 16) // 2
+        col_width = (surf_w - 16) // 2
         col1_x = 8
         col2_x = col1_x + col_width
         val_offset = col_width * 39 // 64
@@ -1015,8 +1228,9 @@ class InfoMenuState(State):
         groove_x = col1_x + 19
         for idx, stat_nid in enumerate(self.left_stats):
             curr_stat = DB.stats.get(stat_nid)
+            row_y = 16 * idx + top_offset
             if growths:
-                icons.draw_growth(surf, stat_nid, self.unit, (col1_val_x, 16 * idx + 24))
+                icons.draw_growth(surf, stat_nid, self.unit, (col1_val_x, row_y))
             else:
                 highest_stat = curr_stat.maximum
                 max_stat = self.unit.get_stat_cap(stat_nid)
@@ -1026,11 +1240,11 @@ class InfoMenuState(State):
                     subtle_stat_bonus = self.unit.subtle_stat_bonus(stat_nid)
                     base_value += subtle_stat_bonus
                     frac = utils.clamp(base_value / max_stat, 0, 1)
-                    build_groove(surf, (groove_x, 16 * idx + 32), total_length, frac)
+                    build_groove(surf, (groove_x, row_y + 8), total_length, frac)
 
             name = curr_stat.name
             color = self.get_stat_label_color(stat_nid, growths=growths, default_color=lbl_color)
-            render_text(surf, [self.font_name], [name], [color], (col1_x, 16 * idx + 24))
+            render_text(surf, [self.font_name], [name], [color], (col1_x, row_y))
             if growths:
                 contribution = unit_funcs.growth_contribution(self.unit, stat_nid)
             else:
@@ -1041,16 +1255,17 @@ class InfoMenuState(State):
                 contribution['Base Value'] = base_value
             desc_text = text_funcs.translate_and_text_evaluate(curr_stat.desc, self=curr_stat, unit=self.unit)
             help_box = functools.partial(help_menu.StatDialog, desc_text or ('%s_desc' % stat_nid), contribution)
-            self.info_graph.register((96 + col1_x, 16 * idx + 24, col_width, 16), help_box, state, first=(idx == 0))
+            self.info_graph.register((96 + col1_x, row_y, col_width, 16), help_box, state, first=(idx == 0))
 
         for idx, stat_nid in enumerate(self.right_stats):
             curr_stat = DB.stats.get(stat_nid)
+            row_y = 16 * idx + top_offset
 
             name = curr_stat.name
             color = self.get_stat_label_color(stat_nid, growths=growths, default_color=lbl_color)
-            render_text(surf, [self.font_name], [name], [color], (col2_x, 16 * idx + 24))
+            render_text(surf, [self.font_name], [name], [color], (col2_x, row_y))
             if growths:
-                icons.draw_growth(surf, stat_nid, self.unit, (col2_val_x, 16 * idx + 24))
+                icons.draw_growth(surf, stat_nid, self.unit, (col2_val_x, row_y))
                 contribution = unit_funcs.growth_contribution(self.unit, stat_nid)
             else:
                 base_value = self.unit.stats.get(stat_nid, 0)
@@ -1060,7 +1275,7 @@ class InfoMenuState(State):
                 contribution['Base Value'] = base_value
             desc_text = text_funcs.translate_and_text_evaluate(curr_stat.desc, self=curr_stat, unit=self.unit)
             help_box = functools.partial(help_menu.StatDialog, desc_text or ('%s_desc' % stat_nid), contribution)
-            self.info_graph.register((96 + col2_x, 16 * idx + 24, col_width, 16), help_box, state)
+            self.info_graph.register((96 + col2_x, row_y, col_width, 16), help_box, state)
 
         other_stats = []
         if DB.constants.value('enable_rating'):
@@ -1085,27 +1300,28 @@ class InfoMenuState(State):
 
         for idx, stat in enumerate(other_stats):
             true_idx = idx + len(self.right_stats)
+            row_y = 16 * true_idx + top_offset
 
             if stat == 'TRV':
                 if self.unit.traveler:
                     trav = game.get_unit(self.unit.traveler)
-                    render_text(surf, [self.font_name], [trav.name], [val_color], (col2_x + 24, 16 * true_idx + 24))
+                    render_text(surf, [self.font_name], [trav.name], [val_color], (col2_x + 24, row_y))
                 else:
-                    render_text(surf, [self.font_name], ['--'], [val_color], (col2_val_x, 16 * true_idx + 24), HAlignment.RIGHT)
-                render_text(surf, [self.font_name], [text_funcs.translate('Trv')], [lbl_color], (col2_x, 16 * true_idx + 24))
+                    render_text(surf, [self.font_name], ['--'], [val_color], (col2_val_x, row_y), HAlignment.RIGHT)
+                render_text(surf, [self.font_name], [text_funcs.translate('Trv')], [lbl_color], (col2_x, row_y))
                 desc = text_funcs.translate_and_text_evaluate('Trv_desc', unit=self.unit)
-                self.info_graph.register((96 + col2_x, 16 * true_idx + 24, col_width, 16), desc, state)
+                self.info_graph.register((96 + col2_x, row_y, col_width, 16), desc, state)
 
             elif stat == 'AID':
                 if growths:
-                    icons.draw_growth(surf, 'HP', self.unit, (col2_val_x, 16 * true_idx + 24))
+                    icons.draw_growth(surf, 'HP', self.unit, (col2_val_x, row_y))
                     color = self.get_stat_label_color('HP', growths=growths, default_color=lbl_color)
-                    render_text(surf, [self.font_name], [text_funcs.translate('HP')], [color], (col2_x, 16 * true_idx + 24))
+                    render_text(surf, [self.font_name], [text_funcs.translate('HP')], [color], (col2_x, row_y))
                     desc = text_funcs.translate_and_text_evaluate('HP_desc', unit=self.unit)
-                    self.info_graph.register((96 + col2_x, 16 * true_idx + 24, col_width, 16), desc, state)
+                    self.info_graph.register((96 + col2_x, row_y, col_width, 16), desc, state)
                 else:
                     aid = equations.parser.rescue_aid(self.unit)
-                    render_text(surf, [self.font_name], [str(aid)], [val_color], (col2_val_x, 16 * true_idx + 24), HAlignment.RIGHT)
+                    render_text(surf, [self.font_name], [str(aid)], [val_color], (col2_val_x, row_y), HAlignment.RIGHT)
 
                 for tag in self.unit.tags:
                     if ('aid_icon_%s' % tag) in SPRITES:
@@ -1120,53 +1336,53 @@ class InfoMenuState(State):
                         aid_surf = engine.subsurface(SPRITES.get('aid_icons'), (0, 16, 16, 16))
                     else:
                         aid_surf = engine.subsurface(SPRITES.get('aid_icons'), (0, 0, 16, 16))
-                surf.blit(aid_surf, (col2_val_x + 1, 16 * true_idx + 24))
-                render_text(surf, [self.font_name], [text_funcs.translate('Aid')], [lbl_color], (col2_x, 16 * true_idx + 24))
+                surf.blit(aid_surf, (col2_val_x + 1, row_y))
+                render_text(surf, [self.font_name], [text_funcs.translate('Aid')], [lbl_color], (col2_x, row_y))
                 desc = text_funcs.translate_and_text_evaluate('Aid_desc', unit=self.unit)
-                self.info_graph.register((96 + col2_x, 16 * true_idx + 24, col_width, 16), desc, state)
+                self.info_graph.register((96 + col2_x, row_y, col_width, 16), desc, state)
 
             elif stat == 'RAT':
                 rat = str(equations.parser.rating(self.unit))
-                render_text(surf, [self.font_name], [rat], [val_color], (col2_val_x, 16 * true_idx + 24), HAlignment.RIGHT)
-                render_text(surf, [self.font_name], [text_funcs.translate('Rat')], [lbl_color], (col2_x, 16 * true_idx + 24))
+                render_text(surf, [self.font_name], [rat], [val_color], (col2_val_x, row_y), HAlignment.RIGHT)
+                render_text(surf, [self.font_name], [text_funcs.translate('Rat')], [lbl_color], (col2_x, row_y))
                 desc = text_funcs.translate_and_text_evaluate('Rating_desc', unit=self.unit)
-                self.info_graph.register((96 + col2_x, 16 * true_idx + 24, col_width, 16), desc, state)
+                self.info_graph.register((96 + col2_x, row_y, col_width, 16), desc, state)
 
             elif stat == 'MANA':
                 mana = str(self.unit.current_mana)
-                render_text(surf, [self.font_name], [mana], [val_color], (col2_val_x, 16 * true_idx + 24), HAlignment.RIGHT)
-                render_text(surf, [self.font_name], [text_funcs.translate('MANA')], [lbl_color], (col2_x, 16 * true_idx + 24))
+                render_text(surf, [self.font_name], [mana], [val_color], (col2_val_x, row_y), HAlignment.RIGHT)
+                render_text(surf, [self.font_name], [text_funcs.translate('MANA')], [lbl_color], (col2_x, row_y))
                 desc = text_funcs.translate_and_text_evaluate('MANA_desc', unit=self.unit)
-                self.info_graph.register((96 + col2_x, 16 * true_idx + 24, col_width, 16), desc, state)
+                self.info_graph.register((96 + col2_x, row_y, col_width, 16), desc, state)
 
             elif stat == 'GAUGE':
                 gge = str(self.unit.get_guard_gauge())
-                render_text(surf, [self.font_name], [gge], [val_color], (col2_val_x, 16 * true_idx + 24), HAlignment.RIGHT)
-                render_text(surf, [self.font_name], [text_funcs.translate('GAUGE')], [lbl_color], (col2_x, 16 * true_idx + 24))
+                render_text(surf, [self.font_name], [gge], [val_color], (col2_val_x, row_y), HAlignment.RIGHT)
+                render_text(surf, [self.font_name], [text_funcs.translate('GAUGE')], [lbl_color], (col2_x, row_y))
                 desc = text_funcs.translate_and_text_evaluate('GAUGE_desc', unit=self.unit)
-                self.info_graph.register((96 + col2_x, 16 * true_idx + 24, col_width, 16), desc, state)
+                self.info_graph.register((96 + col2_x, row_y, col_width, 16), desc, state)
 
             elif stat == 'TALK':
                 if (len([talk for talk in game.talk_options if talk[0] == self.unit.nid and talk not in game.talk_hidden]) != 0):
                     talkee = [talk for talk in game.talk_options if talk[0] == self.unit.nid][0][1]
-                    render_text(surf, [self.font_name], [game.get_unit(talkee).name], [val_color], (col2_x + 24, 16 * true_idx + 24))
+                    render_text(surf, [self.font_name], [game.get_unit(talkee).name], [val_color], (col2_x + 24, row_y))
                 else:
-                    render_text(surf, [self.font_name], ['--'], [val_color], (col2_val_x, 16 * true_idx + 24), HAlignment.RIGHT)
-                render_text(surf, [self.font_name], [text_funcs.translate('Talk')], [lbl_color], (col2_x, 16 * true_idx + 24))
+                    render_text(surf, [self.font_name], ['--'], [val_color], (col2_val_x, row_y), HAlignment.RIGHT)
+                render_text(surf, [self.font_name], [text_funcs.translate('Talk')], [lbl_color], (col2_x, row_y))
                 desc = text_funcs.translate_and_text_evaluate('Talk_desc', unit=self.unit)
-                self.info_graph.register((96 + col2_x, 16 * true_idx + 24, col_width, 16), desc, state)
+                self.info_graph.register((96 + col2_x, row_y, col_width, 16), desc, state)
 
             elif stat == 'LEAD':
-                render_text(surf, [self.font_name], [text_funcs.translate('Lead')], [lbl_color], (col2_x, 16 * true_idx + 24))
+                render_text(surf, [self.font_name], [text_funcs.translate('Lead')], [lbl_color], (col2_x, row_y))
                 desc = text_funcs.translate_and_text_evaluate('Lead_desc', unit=self.unit)
-                self.info_graph.register((96 + col2_x, 16 * true_idx + 24, col_width, 16), desc, state)
+                self.info_graph.register((96 + col2_x, row_y, col_width, 16), desc, state)
 
                 if growths:
-                    icons.draw_growth(surf, 'LEAD', self.unit, (col2_val_x, 16 * true_idx + 24))
+                    icons.draw_growth(surf, 'LEAD', self.unit, (col2_val_x, row_y))
                 else:
-                    icons.draw_stat(surf, 'LEAD', self.unit, (col2_val_x, 16 * true_idx + 24))
+                    icons.draw_stat(surf, 'LEAD', self.unit, (col2_val_x, row_y))
                     lead_surf = engine.subsurface(SPRITES.get('lead_star'), (0, 0, 16, 16))
-                    surf.blit(lead_surf, (col2_val_x, 16 * true_idx + 24))
+                    surf.blit(lead_surf, (col2_val_x, row_y))
 
         return surf
 
@@ -1176,16 +1392,18 @@ class InfoMenuState(State):
     def draw_growths_surf(self, surf):
         surf.blit(self.growths_surf, (96, 0))
 
-    def create_wexp_surf(self):
+    def create_wexp_surf(self, panel_width: Optional[int] = None, graph_state: Optional[str] = None):
+        target_state = graph_state or 'supports_wlvl'
         wexp_to_draw: List[Tuple[str, int]] = []
         for weapon, wexp in self.unit.wexp.items():
             if wexp > 0 and weapon in unit_funcs.usable_wtypes(self.unit) \
                 and weapon in DB.weapons.get_visible_weapon_types():
                 wexp_to_draw.append((weapon, wexp))
-        width = (WINWIDTH - 102) // 2
+        surf_w = panel_width if panel_width else (WINWIDTH - 96)
+        width = max(48, (surf_w - 16) // 2)
         height = 16 * 2 + 4
 
-        surf = engine.create_surface((WINWIDTH - 96, height), transparent=True)
+        surf = engine.create_surface((surf_w, height), transparent=True)
         if not wexp_to_draw:
             return surf
         counter = 0
@@ -1210,7 +1428,7 @@ class InfoMenuState(State):
                     rank_role = f'weapon_rank_{weapon_rank.nid}'
                     rank_font = rank_role if rank_role in FONT else ('ui_weapon_rank' if 'ui_weapon_rank' in FONT else ('rank' if 'rank' in FONT else self.font_name))
                     render_text(surf, [rank_font], [weapon_rank.nid], [None], pos, HAlignment.CENTER)
-                self.info_graph.register((96 + pos[0] - width//2 - 8, 24 + pos[1], width, 16), "%s mastery level: %d" % (DB.weapons.get(weapon).name, value), 'supports_wlvl', first=(counter==0))
+                self.info_graph.register((96 + pos[0] - width//2 - 8, 24 + pos[1], width, 16), "%s mastery level: %d" % (DB.weapons.get(weapon).name, value), target_state, first=(counter==0))
                 counter += 1
                 if counter >= len(wexp_to_draw):
                     break
@@ -1222,19 +1440,31 @@ class InfoMenuState(State):
     def draw_wexp_surf(self, surf):
         surf.blit(self.wexp_surf, (96, 24))
 
-    def create_equipment_surf(self):
-        def create_item_option(idx, item):
-            return BasicItemOption.from_item(idx, item, width=120, mode=ItemOptionModes.FULL_USES, text_color=item_system.text_color(None, item))
+    def create_equipment_surf(
+        self,
+        panel_width: Optional[int] = None,
+        panel_height: Optional[int] = None,
+        top_offset: int = 24,
+        graph_state: Optional[str] = None,
+    ):
+        target_state = graph_state or 'equipment'
+        surf_w = panel_width if panel_width else (WINWIDTH - 96)
+        surf_h = panel_height if panel_height else WINHEIGHT
+        item_w = min(120, max(48, surf_w - 16))
 
-        surf = engine.create_surface((WINWIDTH - 96, WINHEIGHT), transparent=True)
+        def create_item_option(idx, item):
+            return BasicItemOption.from_item(idx, item, width=item_w, mode=ItemOptionModes.FULL_USES, text_color=item_system.text_color(None, item))
+
+        surf = engine.create_surface((surf_w, surf_h), transparent=True)
 
         weapon = self.unit.get_weapon()
         accessory = self.unit.get_accessory()
 
         for idx, item in enumerate(self.unit.nonaccessories):
+            y_pos = idx * 16 + top_offset
             equipped_subitem: Optional[ItemObject] = None
             if item.multi_item and any(subitem is weapon for subitem in item.subitems):
-                surf.blit(SPRITES.get('equipment_highlight'), (8, idx * 16 + 24 + 8))
+                surf.blit(SPRITES.get('equipment_highlight'), (8, y_pos + 8))
                 for subitem in item.subitems:
                     if subitem is weapon:
                         equipped_subitem = subitem
@@ -1244,15 +1474,15 @@ class InfoMenuState(State):
                     item_option = create_item_option(idx, item)
             else:
                 if item is weapon:
-                    surf.blit(SPRITES.get('equipment_highlight'), (8, idx * 16 + 24 + 8))
+                    surf.blit(SPRITES.get('equipment_highlight'), (8, y_pos + 8))
                 item_option = create_item_option(idx, item)
-            item_option.draw(surf, 8, idx * 16 + 24)
+            item_option.draw(surf, 8, y_pos)
             help_dlg = build_dialog_list(equipped_subitem if equipped_subitem else item, PageType.ITEM, unit=self.unit)
-            self.info_graph.register((96 + 8, idx * 16 + 24, 120, 16), help_dlg, 'equipment', first=(idx == 0))
+            self.info_graph.register((96 + 8, y_pos, item_w, 16), help_dlg, target_state, first=(idx == 0))
 
         for idx, item in enumerate(self.unit.accessories):
             aidx = item_funcs.get_num_items(self.unit) + idx
-            y_pos = aidx * 16 + 24
+            y_pos = aidx * 16 + top_offset
             equipped_subitem: Optional[ItemObject] = None
             if item.multi_item and any(subitem is accessory for subitem in item.subitems):
                 surf.blit(SPRITES.get('equipment_highlight'), (8, y_pos + 8))
@@ -1270,20 +1500,31 @@ class InfoMenuState(State):
             item_option.draw(surf, 8, y_pos)
             first = (idx == 0 and not self.unit.nonaccessories)
             help_dlg = build_dialog_list(equipped_subitem if equipped_subitem else item, PageType.ITEM, unit=self.unit)
-            self.info_graph.register((96 + 8, y_pos, 120, 16), help_dlg, 'equipment', first=first)
+            self.info_graph.register((96 + 8, y_pos, item_w, 16), help_dlg, target_state, first=first)
 
         has_items = bool(self.unit.nonaccessories or self.unit.accessories)
 
         # Combat battle stats section
-        col_width = (WINWIDTH - 96 - 16) // 2
+        col_width = (surf_w - 16) // 2
         col1_x = 8
         col2_x = col1_x + col_width
         val_offset = col_width * 39 // 64
         col1_val_x = col1_x + val_offset
         col2_val_x = col2_x + val_offset
 
-        div_y = 138
-        engine.draw_line(surf, (100, 90, 80), (col1_x, div_y), (WINWIDTH - 96 - 16, div_y))
+        if panel_height is not None:
+            row_step = 20 if surf_h >= 180 else 16
+            y_crit = min(194, max(top_offset + 96, surf_h - 6 - 16))
+            y_hit = y_crit - row_step
+            y_atk = y_hit - row_step
+            div_y = y_atk - 10
+        else:
+            div_y = 138
+            y_atk = 150
+            y_hit = 172
+            y_crit = 194
+
+        engine.draw_line(surf, (100, 90, 80), (col1_x, div_y), (surf_w - 8, div_y))
 
         atk = combat_calcs.damage(self.unit, weapon)
         atk_str = str(atk) if atk is not None else '--'
@@ -1304,39 +1545,35 @@ class InfoMenuState(State):
         else:
             rng_str = '--'
 
-        y_atk = 150
-        y_hit = 172
-        y_crit = 194
-
-        y_avo = 150
-        y_as = 172
-        y_rng = 194
+        y_avo = y_atk
+        y_as = y_hit
+        y_rng = y_crit
 
         # Col 1: Atk, Hit, Crit
         render_text(surf, [self.font_name], [text_funcs.translate('Atk')], ['yellow'], (col1_x, y_atk))
         render_text(surf, [self.font_name], [atk_str], ['new-white'], (col1_val_x, y_atk), HAlignment.RIGHT)
-        self.info_graph.register((96 + col1_x, y_atk, col_width, 16), text_funcs.translate_and_text_evaluate('Atk_desc', unit=self.unit), 'equipment', first=not has_items)
+        self.info_graph.register((96 + col1_x, y_atk, col_width, 16), text_funcs.translate_and_text_evaluate('Atk_desc', unit=self.unit), target_state, first=not has_items)
 
         render_text(surf, [self.font_name], [text_funcs.translate('Hit')], ['yellow'], (col1_x, y_hit))
         render_text(surf, [self.font_name], [hit_str], ['new-white'], (col1_val_x, y_hit), HAlignment.RIGHT)
-        self.info_graph.register((96 + col1_x, y_hit, col_width, 16), text_funcs.translate_and_text_evaluate('Hit_desc', unit=self.unit), 'equipment')
+        self.info_graph.register((96 + col1_x, y_hit, col_width, 16), text_funcs.translate_and_text_evaluate('Hit_desc', unit=self.unit), target_state)
 
         render_text(surf, [self.font_name], [text_funcs.translate('Crit')], ['yellow'], (col1_x, y_crit))
         render_text(surf, [self.font_name], [crit_str], ['new-white'], (col1_val_x, y_crit), HAlignment.RIGHT)
-        self.info_graph.register((96 + col1_x, y_crit, col_width, 16), text_funcs.translate_and_text_evaluate('Crit_desc', unit=self.unit), 'equipment')
+        self.info_graph.register((96 + col1_x, y_crit, col_width, 16), text_funcs.translate_and_text_evaluate('Crit_desc', unit=self.unit), target_state)
 
         # Col 2: Avoid, AS, Rng
         render_text(surf, [self.font_name], [text_funcs.translate('Avoid')], ['yellow'], (col2_x, y_avo))
         render_text(surf, [self.font_name], [avo_str], ['new-white'], (col2_val_x, y_avo), HAlignment.RIGHT)
-        self.info_graph.register((96 + col2_x, y_avo, col_width, 16), text_funcs.translate_and_text_evaluate('Avoid_desc', unit=self.unit), 'equipment')
+        self.info_graph.register((96 + col2_x, y_avo, col_width, 16), text_funcs.translate_and_text_evaluate('Avoid_desc', unit=self.unit), target_state)
 
         render_text(surf, [self.font_name], [text_funcs.translate('AS')], ['yellow'], (col2_x, y_as))
         render_text(surf, [self.font_name], [as_str], ['new-white'], (col2_val_x, y_as), HAlignment.RIGHT)
-        self.info_graph.register((96 + col2_x, y_as, col_width, 16), text_funcs.translate_and_text_evaluate('AS_desc', unit=self.unit), 'equipment')
+        self.info_graph.register((96 + col2_x, y_as, col_width, 16), text_funcs.translate_and_text_evaluate('AS_desc', unit=self.unit), target_state)
 
         render_text(surf, [self.font_name], [text_funcs.translate('Rng')], ['yellow'], (col2_x, y_rng))
         render_text(surf, [self.font_name], [rng_str], ['new-white'], (col2_val_x, y_rng), HAlignment.RIGHT)
-        self.info_graph.register((96 + col2_x, y_rng, col_width, 16), text_funcs.translate_and_text_evaluate('Rng_desc', unit=self.unit), 'equipment')
+        self.info_graph.register((96 + col2_x, y_rng, col_width, 16), text_funcs.translate_and_text_evaluate('Rng_desc', unit=self.unit), target_state)
 
         return surf
 
@@ -1357,7 +1594,7 @@ class InfoMenuState(State):
 
     def _draw_skill_group(self, surf, skills_list, limit: int, cols: int,
                           start_x: int, start_y: int, col_pitch: int = 24, row_pitch: int = 22,
-                          first_registered: bool = False) -> bool:
+                          first_registered: bool = False, graph_state: str = 'skills') -> bool:
         unique_skills, skill_counter = self._dedup_skills(skills_list)
         registered_any = first_registered
 
@@ -1382,35 +1619,44 @@ class InfoMenuState(State):
             help_dlg = build_dialog_list(skill, PageType.SKILL, unit=self.unit)
             self.info_graph.register(
                 (96 + icon_x, icon_y, 16, 16),
-                help_dlg, 'skills', first=(not registered_any)
+                help_dlg, graph_state, first=(not registered_any)
             )
             registered_any = True
 
         return registered_any
 
-    def create_skill_surf(self):
-        surf = engine.create_surface((WINWIDTH - 96, WINHEIGHT), transparent=True)
-        panel_w = surf.get_width()
+    def create_skill_surf(
+        self,
+        panel_width: Optional[int] = None,
+        panel_height: Optional[int] = None,
+        top_offset: Optional[int] = None,
+        graph_state: Optional[str] = None,
+    ):
+        target_state = graph_state or 'skills'
+        surf_w = panel_width if panel_width else (WINWIDTH - 96)
+        surf_h = panel_height if panel_height else WINHEIGHT
+        surf = engine.create_surface((surf_w, surf_h), transparent=True)
 
         unique_skills, class_skills, personal_skills, status_skills = self._split_skills()
 
         class_logo = SPRITES.get('class_skills') if 'class_skills' in SPRITES else None
         unique_logo = SPRITES.get('unique_skill') if 'unique_skill' in SPRITES else None
         status_logo = SPRITES.get('status_logo') if 'status_logo' in SPRITES else None
-        personal_logo = SPRITES.get('personal_skills') if 'personal_skills' in SPRITES else class_logo
+        personal_logo = SPRITES.get('personal_skills') if 'personal_skills' in SPRITES else None
 
         max_personal = max(1, getattr(self.unit, 'max_skills', 12))
         personal_rows = min(2, max(1, (max_personal + 5) // 6))
         personal_limit = min(12, max_personal)
 
+        y_shift = (top_offset - 22) if top_offset is not None else 0
         if personal_rows == 1:
-            row1_header_y, row1_icons_y = 26, 40
-            row2_header_y, row2_icons_y = 66, 80
-            row3_header_y, row3_icons_y = 106, 120
+            row1_header_y, row1_icons_y = max(2, 26 + y_shift), max(16, 40 + y_shift)
+            row2_header_y, row2_icons_y = max(42, 66 + y_shift), max(56, 80 + y_shift)
+            row3_header_y, row3_icons_y = max(82, 106 + y_shift), max(96, 120 + y_shift)
         else:
-            row1_header_y, row1_icons_y = 22, 36
-            row2_header_y, row2_icons_y = 56, 70
-            row3_header_y, row3_icons_y = 90, 104
+            row1_header_y, row1_icons_y = max(2, 22 + y_shift), max(16, 36 + y_shift)
+            row2_header_y, row2_icons_y = max(36, 56 + y_shift), max(50, 70 + y_shift)
+            row3_header_y, row3_icons_y = max(70, 90 + y_shift), max(84, 104 + y_shift)
 
         first_reg = False
 
@@ -1421,7 +1667,7 @@ class InfoMenuState(State):
                 render_text(surf, [self.font_name], [text_funcs.translate('Unique')], ['yellow'], (12, row1_header_y))
             first_reg = self._draw_skill_group(
                 surf, unique_skills, limit=1, cols=1,
-                start_x=14, start_y=row1_icons_y, first_registered=first_reg
+                start_x=14, start_y=row1_icons_y, first_registered=first_reg, graph_state=target_state
             )
             class_start_x = 60
         else:
@@ -1434,26 +1680,28 @@ class InfoMenuState(State):
 
         first_reg = self._draw_skill_group(
             surf, class_skills, limit=6, cols=6,
-            start_x=class_start_x + 2, start_y=row1_icons_y, first_registered=first_reg
+            start_x=class_start_x + 2, start_y=row1_icons_y, first_registered=first_reg, graph_state=target_state
         )
 
         if status_logo:
-            status_x = (panel_w - status_logo.get_width()) // 2
-            surf.blit(status_logo, (status_x, row2_header_y))
+            surf.blit(status_logo, (12, row2_header_y))
+        else:
+            render_text(surf, [self.font_name], [text_funcs.translate('Status')], ['yellow'], (12, row2_header_y))
 
         first_reg = self._draw_skill_group(
             surf, status_skills, limit=6, cols=6,
-            start_x=4, start_y=row2_icons_y, first_registered=first_reg
+            start_x=14, start_y=row2_icons_y, first_registered=first_reg, graph_state=target_state
         )
 
         if personal_logo:
-            personal_x = (panel_w - personal_logo.get_width()) // 2
-            surf.blit(personal_logo, (personal_x, row3_header_y))
+            surf.blit(personal_logo, (12, row3_header_y))
+        else:
+            render_text(surf, [self.font_name], [text_funcs.translate('Personal')], ['yellow'], (12, row3_header_y))
 
         self._draw_skill_group(
             surf, personal_skills, limit=personal_limit, cols=6,
-            start_x=4, start_y=row3_icons_y, row_pitch=20,
-            first_registered=first_reg
+            start_x=14, start_y=row3_icons_y, row_pitch=20,
+            first_registered=first_reg, graph_state=target_state
         )
 
         return surf
@@ -1461,9 +1709,18 @@ class InfoMenuState(State):
     def draw_skill_surf(self, surf):
         surf.blit(self.skill_surf, (96, 0))
 
-    def create_support_surf(self):
-        surf = engine.create_surface((WINWIDTH - 96, WINHEIGHT), transparent=True)
-        width = (WINWIDTH - 102) // 2
+    def create_support_surf(
+        self,
+        panel_width: Optional[int] = None,
+        panel_height: Optional[int] = None,
+        top_offset: Optional[int] = None,
+        graph_state: Optional[str] = None,
+    ):
+        target_state = graph_state or 'supports_wlvl'
+        surf_w = panel_width if panel_width else (WINWIDTH - 96)
+        surf_h = panel_height if panel_height else WINHEIGHT
+        surf = engine.create_surface((surf_w, surf_h), transparent=True)
+        width = max(48, (surf_w - 16) // 2)
 
         if game.game_vars.get('_supports'):
             pairs = game.supports.get_pairs(self.unit.nid)
@@ -1473,7 +1730,7 @@ class InfoMenuState(State):
 
         pairs = pairs[:6]
 
-        top = (self.wexp_surf.get_height() if self.wexp_surf else 0) + 24
+        top = top_offset if top_offset is not None else ((self.wexp_surf.get_height() if self.wexp_surf else 0) + 24)
         for idx, pair in enumerate(pairs):
             x, y = (idx) % 2, idx // 2
             other_unit = None
@@ -1487,7 +1744,7 @@ class InfoMenuState(State):
             if affinity:
                 icons.draw_item(surf, affinity, (x * width + 8, y * 16 + top))
                 affinity_desc = text_funcs.translate_and_text_evaluate(affinity.desc, unit=self.unit)
-                self.info_graph.register((96 + x * width + 8, y * 16 + top, width, 16), affinity_desc, 'supports_wlvl')
+                self.info_graph.register((96 + x * width + 8, y * 16 + top, width, 16), affinity_desc, target_state)
             render_text(surf, ['narrow'], [other_unit.name], [], (x * width + 22, y * 16 + top))
             highest_rank = pair.unlocked_ranks[-1]
             render_text(surf, [self.font_name], [highest_rank], [self._info_color('yellow')], ((x + 1) * width + 8 - 4, y * 16 + top), HAlignment.RIGHT)
@@ -1514,14 +1771,23 @@ class InfoMenuState(State):
     def draw_fatigue_surf(self, surf):
         surf.blit(self.fatigue_surf, (96, 0))
 
-    def create_notes_surf(self):
-        menu_surf = engine.create_surface((WINWIDTH - 96, WINHEIGHT), transparent=True)
+    def create_notes_surf(
+        self,
+        panel_width: Optional[int] = None,
+        panel_height: Optional[int] = None,
+        top_offset: int = 24,
+        graph_state: Optional[str] = None,
+    ):
+        target_state = graph_state or 'notes'
+        surf_w = panel_width if panel_width else (WINWIDTH - 96)
+        surf_h = panel_height if panel_height else WINHEIGHT
+        menu_surf = engine.create_surface((surf_w, surf_h), transparent=True)
 
         text_parser = TextEvaluator(logging.getLogger(), game, self.unit)
         my_notes = self.unit.notes
 
         if my_notes:
-            total_height = 24
+            total_height = top_offset
             help_offset = 0
             for idx, note in enumerate(my_notes):
                 category = note[0]
@@ -1532,7 +1798,7 @@ class InfoMenuState(State):
                     left_pos = 64 if category_length <= 64 else (category_length + 8)
                     render_text(menu_surf, [self.font_name], [text_parser._evaluate_all(entry)], [], (left_pos, total_height))
                     total_height += 16
-                self.info_graph.register((96, 16 * help_offset + 24, 64, 16), '%s_desc' % category, 'notes', first=(idx == 0))
+                self.info_graph.register((96, 16 * help_offset + top_offset, 64, 16), '%s_desc' % category, target_state, first=(idx == 0))
                 help_offset += len(entries)
 
         return menu_surf

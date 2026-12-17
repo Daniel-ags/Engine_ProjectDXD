@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from app.engine.objects.unit import UnitObject
     from app.engine.objects.item import ItemObject
     
-MAX_TEXT_WIDTH = WINWIDTH - 40
+MAX_TEXT_WIDTH = min(200, WINWIDTH - 40)
 
 class DeferredHelpDialog():
     """

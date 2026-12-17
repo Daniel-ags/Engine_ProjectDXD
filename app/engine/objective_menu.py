@@ -41,7 +41,7 @@ class ObjectiveMenuState(State):
         big_font = get_font('chapter-green', 'chapter')
         center = (name_back_surf.get_width()//2, name_back_surf.get_height()//2 - big_font.height//2)
         big_font.blit_center(game.level.name, name_back_surf, center)
-        surfaces.append((name_back_surf, (24, 2)))
+        surfaces.append((name_back_surf, ((WINWIDTH - name_back_surf.get_width()) // 2, 2)))
 
         # Background
         def bg_surf(x, y, pos, menu_bg=None):
@@ -102,11 +102,19 @@ class ObjectiveMenuState(State):
         get_font('text_numbers', 'text').blit_center(seed, seed_surf, (14, 0))
         surfaces.append((seed_surf, (WINWIDTH - 28, 4)))
 
-        right_x = max(128, WINWIDTH - 120)
-        col1_x = right_x
-        col2_x = right_x + 56
-        box_w = 52
-        leader_box_w = col2_x + box_w - col1_x
+        if WINWIDTH > 240:
+            box_w = 56
+            leader_box_w = box_w * 2 + 8
+            right_x = WINWIDTH - leader_box_w - 8
+            col1_x = right_x
+            col2_x = right_x + box_w + 8
+        else:
+            right_x = 128
+            col1_x = right_x
+            col2_x = right_x + 56
+            box_w = 52
+            leader_box_w = col2_x + box_w - col1_x
+        self.right_x = right_x
 
         # Functions for Unit Count per Party
         def bg_units_surf(pos, menu_bg=None, shimmer=None):
@@ -167,19 +175,20 @@ class ObjectiveMenuState(State):
             leader_font.blit(str(game_get), surf, (0, 0))
             surfaces.append((surf, (right_edge - surf.get_width(), y)))
 
-        # Party Leader Name surf
-        party_leader_surf(col1_x + leader_box_w - 40, 104, 'ui_info', unit.name)
+        # Party Leader Name surf (keep clear of the left-side passive map sprite)
+        leader_name_right = col1_x + leader_box_w - 44 if WINWIDTH > 240 else col1_x + leader_box_w - 40
+        party_leader_surf(leader_name_right, 104, 'ui_info', unit.name)
 
         # Party Leader Level Surf
         party_golden_words_surf(0, 48, 16, 24, (col1_x + 8, 122))
-        party_leader_surf(col1_x + leader_box_w - 42, 120, 'ui_info-blue', unit.level)
+        party_leader_surf(col1_x + leader_box_w - 44, 120, 'ui_info-blue', unit.level)
 
         # Party Leader HP Surf
         party_golden_words_surf(16, 48, 20, 24, (col1_x + 8, 136))
         HitPoints_size = blue_font.width(str(unit.get_hp())) + 20, blue_font.height
         HitPoints_surf = engine.create_surface(HitPoints_size, transparent=True)
         blue_font.blit(str(unit.get_hp()) + '/' + str(unit.get_max_hp()), HitPoints_surf, (0, 0))
-        surfaces.append((HitPoints_surf, (col1_x + leader_box_w - 42 - HitPoints_surf.get_width(), 134)))
+        surfaces.append((HitPoints_surf, (col1_x + leader_box_w - 44 - HitPoints_surf.get_width(), 134)))
 
         return surfaces
 
@@ -282,8 +291,8 @@ class ObjectiveMenuState(State):
         # Map Sprite
         if unit:
             mapsprite = unit.sprite.create_image('passive')
-            right_x = max(128, WINWIDTH - 120)
-            surf.blit(mapsprite, (right_x - 16, 82))
+            right_x = getattr(self, 'right_x', max(128, WINWIDTH - 120))
+            surf.blit(mapsprite, (right_x - 20, 82))
 
         # Playtime
         get_font('ui_info-blue', 'text-blue').blit_right(formatted_time, surf, (WINWIDTH - 8, 38))

@@ -37,8 +37,11 @@ class TextEntryState(MapState):
         width = max(width_of_header, menu_width)
         menu_height = self.menu.get_menu_height()
         height = menu_height + header_font.height
+        backsurf = getattr(self.menu, 'backsurf', None)
+        if backsurf is not None:
+            height = min(height, max(16, backsurf.get_height() - 42))
         bg_surf = base_surf.create_base_surf(width, height, 'menu_bg_base')
-        topleft = (9, 42)
+        topleft = getattr(self.menu, 'topleft', ((WINWIDTH - width) // 2, (WINHEIGHT - height) // 2))
         return bg_surf, topleft
 
     def _back(self):
@@ -123,7 +126,11 @@ class TextEntryState(MapState):
         if self.menu:
             self.menu.draw(surf)
         if self.keyboard_mode:
-            surf.blit(self.keyboard_mode_sprite, (0, 0))
+            fade = self.keyboard_mode_sprite
+            if fade and (fade.get_width() < WINWIDTH or fade.get_height() < WINHEIGHT):
+                fade = engine.transform_scale(fade, (WINWIDTH, WINHEIGHT))
+            if fade:
+                surf.blit(fade, (0, 0))
         return surf
 
 class TextConfirmState(MapState):

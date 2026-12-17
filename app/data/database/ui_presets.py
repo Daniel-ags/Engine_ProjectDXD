@@ -401,6 +401,7 @@ def create_info_menu_shell_preset(nid: str = 'info_menu_shell') -> UIScreenPrefa
                         text='{class_name}',
                         font_mode='role',
                         font='ui_info',
+                        help_text='{class_desc}',
                     ),
                     TextElement(
                         nid='lv_exp',
@@ -413,6 +414,7 @@ def create_info_menu_shell_preset(nid: str = 'info_menu_shell') -> UIScreenPrefa
                         font_mode='role',
                         font='ui_info',
                         color='yellow',
+                        help_text='{lv_desc}',
                     ),
                     SlotElement(nid='hp_section', slot_name='hp_section', x=8, y=136, width=64, height=16, placeholder_label='HP'),
                     SlotElement(nid='map_sprite', slot_name='map_sprite', x=64, y=104, width=32, height=32, placeholder_label='Sprite'),
@@ -617,46 +619,160 @@ def create_info_page_skills_preset(nid: str = 'info_page_skills') -> UIScreenPre
 
 
 def create_info_page_equipment_preset(nid: str = 'info_page_equipment') -> UIScreenPrefab:
-    """Slot-backed Equipment Info Menu page for reordering or decorating the built-in inventory list."""
+    """Declarative Equipment & Combat Stats Info Menu page editable piece by piece."""
+    def _stat_pair(prefix: str, label: str, val_expr: str, help_expr: str, x: int, y: int) -> GroupElement:
+        return GroupElement(
+            nid=f'{prefix}_row',
+            x=x,
+            y=y,
+            width=120,
+            height=16,
+            help_text=help_expr,
+            children=[
+                TextElement(nid=f'{prefix}_lbl', x=0, y=0, text=label, font_mode='role', font='ui_info', color='yellow'),
+                TextElement(nid=f'{prefix}_val', h_align='right', x=-4, y=0, text=val_expr, font_mode='role', font='ui_info', text_align='right'),
+            ],
+        )
+
     return UIScreenPrefab(
         nid=nid,
         name='Equipment',
-        desc='Wraps the built-in equipment list slot so it can be reordered or framed in the Info Menu.',
+        desc='Editable Equipment & Combat Stats Info Menu page using RepeaterElement and rich ItemHelpDialog.',
         target='info_menu_page',
         enabled=True,
         page_id='equipment',
         page_order=1,
         page_logo='info_title_items',
-        design_width=288,
-        design_height=216,
+        design_width=278,
+        design_height=199,
         h_align='stretch',
         v_align='stretch',
         elements=[
-            SlotElement(nid='equipment_slot', slot_name='equipment', h_align='stretch', v_align='stretch', placeholder_label='Equipment'),
+            RepeaterElement(
+                nid='items_list',
+                items_expr='equipment_rows',
+                item_var='entry',
+                index_var='idx',
+                x=8,
+                y=6,
+                width=262,
+                height=104,
+                layout_mode='list_v',
+                spacing_y=2,
+                max_items=6,
+                children=[
+                    GroupElement(
+                        nid='item_row',
+                        width=240,
+                        height=16,
+                        help_text='{e:entry["help_token"]}',
+                        children=[
+                            IconElement(nid='item_icon', icon_source='expr', expr='entry["item"]', x=0, y=0, width=16, height=16),
+                            TextElement(nid='item_name', x=20, y=0, text='{e:entry["name"]}', font_mode='role', font='ui_info'),
+                            TextElement(nid='item_uses', h_align='right', x=-4, y=0, text='{e:entry["uses_text"]}', font_mode='role', font='ui_info', color='blue', text_align='right'),
+                        ],
+                    ),
+                ],
+            ),
+            PanelElement(nid='combat_divider', x=8, y=120, width=262, height=1, sprite=None, bg_color=[100, 90, 80, 255]),
+            _stat_pair('atk', 'Atk', '{combat_atk}', '{atk_desc}', 8, 130),
+            _stat_pair('hit', 'Hit', '{combat_hit}', '{hit_desc}', 8, 150),
+            _stat_pair('crit', 'Crit', '{combat_crit}', '{crit_desc}', 8, 170),
+            _stat_pair('avoid', 'Avoid', '{combat_avoid}', '{avoid_desc}', 142, 130),
+            _stat_pair('as', 'AS', '{combat_as}', '{as_desc}', 142, 150),
+            _stat_pair('rng', 'Rng', '{combat_rng}', '{rng_desc}', 142, 170),
         ],
     )
 
 
 def create_info_page_supports_preset(nid: str = 'info_page_supports') -> UIScreenPrefab:
-    """Slot-backed Supports & Weapon Ranks Info Menu page."""
+    """Declarative Weapon Ranks & Supports Info Menu page editable piece by piece."""
     return UIScreenPrefab(
         nid=nid,
         name='Supports & WEXP',
-        desc='Wraps the built-in weapon rank and support list slots.',
+        desc='Editable Weapon Mastery and Support Partners page using RepeaterElement.',
         target='info_menu_page',
         enabled=True,
         page_id='supports_wlvl',
         page_order=2,
         page_logo='info_title_weapon',
-        design_width=288,
-        design_height=216,
+        design_width=278,
+        design_height=199,
         h_align='stretch',
         v_align='stretch',
-        layout_mode='list_v',
-        spacing_y=4,
         elements=[
-            SlotElement(nid='wexp_slot', slot_name='wexp', h_align='stretch', height=40, placeholder_label='Weapon Ranks'),
-            SlotElement(nid='supports_slot', slot_name='supports', h_align='stretch', height=96, placeholder_label='Supports'),
+            RepeaterElement(
+                nid='wexp_grid',
+                items_expr='wexp_rows',
+                item_var='entry',
+                index_var='idx',
+                x=8,
+                y=6,
+                width=262,
+                height=44,
+                layout_mode='grid',
+                grid_columns=2,
+                grid_cell_w=126,
+                grid_cell_h=18,
+                spacing_x=8,
+                spacing_y=4,
+                max_items=4,
+                children=[
+                    GroupElement(
+                        nid='wexp_row',
+                        width=126,
+                        height=18,
+                        help_text='{e:entry["desc"]}',
+                        children=[
+                            IconElement(nid='wexp_icon', icon_source='expr', expr='entry["weapon_obj"]', x=0, y=0, width=16, height=16),
+                            BarElement(
+                                nid='wexp_bar',
+                                x=20,
+                                y=6,
+                                width=76,
+                                height=5,
+                                value_expr='entry["progress_pct"]',
+                                max_expr='100',
+                                bg_sprite=None,
+                                fill_sprite=None,
+                                bg_color=[48, 44, 58, 220],
+                                fill_color=[96, 196, 255, 255],
+                            ),
+                            TextElement(nid='wexp_rank', h_align='right', x=-2, y=0, text='{e:entry["rank"]}', font_mode='role', font='ui_info', color='blue', text_align='right'),
+                        ],
+                    ),
+                ],
+            ),
+            RepeaterElement(
+                nid='supports_grid',
+                items_expr='support_rows',
+                item_var='entry',
+                index_var='idx',
+                x=8,
+                y=62,
+                width=262,
+                height=120,
+                layout_mode='grid',
+                grid_columns=2,
+                grid_cell_w=126,
+                grid_cell_h=18,
+                spacing_x=8,
+                spacing_y=4,
+                max_items=6,
+                children=[
+                    GroupElement(
+                        nid='support_row',
+                        width=126,
+                        height=18,
+                        help_text='{e:entry["affinity_desc"]}',
+                        children=[
+                            IconElement(nid='sup_affinity', icon_source='expr', expr='entry["affinity"]', x=0, y=0, width=16, height=16),
+                            TextElement(nid='sup_name', x=18, y=0, text='{e:entry["partner_name"]}', font_mode='role', font='narrow'),
+                            TextElement(nid='sup_rank', h_align='right', x=-4, y=0, text='{e:entry["rank"]}', font_mode='role', font='ui_info', color='yellow', text_align='right'),
+                        ],
+                    ),
+                ],
+            ),
         ],
     )
 
